@@ -4,19 +4,39 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum ColumnId { Name, Size, Modified, Created, Accessed, Permissions, Owner, Group, Mime, Extension,
-                    /// Filled by the size index (phase 3).
-                    DeepSize, Items }
+pub enum ColumnId {
+    Name,
+    Size,
+    Modified,
+    Created,
+    Accessed,
+    Permissions,
+    Owner,
+    Group,
+    Mime,
+    Extension,
+    /// Filled by the size index (phase 3).
+    DeepSize,
+    Items,
+}
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-pub struct SortSpec { pub col: ColumnId, pub desc: bool, pub dirs_first: bool }
+pub struct SortSpec {
+    pub col: ColumnId,
+    pub desc: bool,
+    pub dirs_first: bool,
+}
 
 pub fn human_size(n: u64) -> String {
-    if n < 1024 { return format!("{n} B"); }
+    if n < 1024 {
+        return format!("{n} B");
+    }
     let mut v = n as f64;
     for unit in ["KiB", "MiB", "GiB", "TiB", "PiB"] {
         v /= 1024.0;
-        if v < 1024.0 { return format!("{v:.1} {unit}"); }
+        if v < 1024.0 {
+            return format!("{v:.1} {unit}");
+        }
     }
     format!("{v:.1} EiB")
 }
@@ -25,25 +45,57 @@ fn date(secs: i64) -> String {
     let t = secs as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r writes only into `tm`.
-    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() { return String::new(); }
-    format!("{:04}-{:02}-{:02} {:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
+    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+        return String::new();
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min
+    )
 }
 
 fn perms(mode: u32) -> String {
-    let bits = [(0o400, 'r'), (0o200, 'w'), (0o100, 'x'), (0o40, 'r'), (0o20, 'w'), (0o10, 'x'), (0o4, 'r'), (0o2, 'w'), (0o1, 'x')];
-    bits.iter().map(|&(b, c)| if mode & b != 0 { c } else { '-' }).collect()
+    let bits = [
+        (0o400, 'r'),
+        (0o200, 'w'),
+        (0o100, 'x'),
+        (0o40, 'r'),
+        (0o20, 'w'),
+        (0o10, 'x'),
+        (0o4, 'r'),
+        (0o2, 'w'),
+        (0o1, 'x'),
+    ];
+    bits.iter()
+        .map(|&(b, c)| if mode & b != 0 { c } else { '-' })
+        .collect()
 }
 
 fn extension(e: &Entry) -> String {
-    if e.is_dir() { return String::new(); }
+    if e.is_dir() {
+        return String::new();
+    }
     let n = e.display_name();
-    n.rfind('.').filter(|&i| i > 0).map(|i| n[i + 1..].to_owned()).unwrap_or_default()
+    n.rfind('.')
+        .filter(|&i| i > 0)
+        .map(|i| n[i + 1..].to_owned())
+        .unwrap_or_default()
 }
 
 pub fn cell(col: ColumnId, e: &Entry) -> String {
     match col {
         ColumnId::Name => e.display_name(),
-        ColumnId::Size => if e.is_dir() { String::new() } else { human_size(e.size) },
+        ColumnId::Size => {
+            if e.is_dir() {
+                String::new()
+            } else {
+                human_size(e.size)
+            }
+        }
         ColumnId::Modified => date(e.mtime),
         ColumnId::Created => e.btime.map(date).unwrap_or_default(),
         ColumnId::Accessed => date(e.atime),
@@ -71,18 +123,26 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
             (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
                 let take = |it: &mut std::iter::Peekable<std::str::Chars>| {
                     let mut s = String::new();
-                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) { s.push(c); it.next(); }
+                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
+                        s.push(c);
+                        it.next();
+                    }
                     s
                 };
                 let (p, q) = (take(&mut x), take(&mut y));
                 let (pt, qt) = (p.trim_start_matches('0'), q.trim_start_matches('0'));
                 let o = pt.len().cmp(&qt.len()).then_with(|| pt.cmp(qt));
-                if o != Ordering::Equal { return o; }
+                if o != Ordering::Equal {
+                    return o;
+                }
             }
             (Some(c), Some(d)) => {
                 let o = c.to_lowercase().cmp(d.to_lowercase());
-                if o != Ordering::Equal { return o; }
-                x.next(); y.next();
+                if o != Ordering::Equal {
+                    return o;
+                }
+                x.next();
+                y.next();
             }
         }
     }
@@ -105,10 +165,16 @@ fn by(col: ColumnId, a: &Entry, b: &Entry) -> Ordering {
 
 pub fn compare(spec: &SortSpec, a: &Entry, b: &Entry) -> Ordering {
     if spec.dirs_first && a.is_dir() != b.is_dir() {
-        return if a.is_dir() { Ordering::Less } else { Ordering::Greater };
+        return if a.is_dir() {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
     }
     let o = by(spec.col, a, b);
     if spec.desc { o.reverse() } else { o }
 }
 
-pub fn sort(entries: &mut [Entry], spec: &SortSpec) { entries.sort_by(|a, b| compare(spec, a, b)); }
+pub fn sort(entries: &mut [Entry], spec: &SortSpec) {
+    entries.sort_by(|a, b| compare(spec, a, b));
+}

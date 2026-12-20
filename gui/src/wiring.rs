@@ -3,11 +3,11 @@
 use crate::state::TabState;
 use crate::state::{all_columns, fuzzy, move_column, toggle_column};
 use crate::{AppWindow, ColumnChoice, ColumnHeader, PlaceItem, Row, TabInfo};
-use files_core::places::{places, Place, PlaceKind};
-use files_core::view::ViewMode;
 use files_app::engine::{Command, Engine, Event, TabId};
 use files_core::columns::ColumnId;
-use files_core::config::{state_dir, Config};
+use files_core::config::{Config, state_dir};
+use files_core::places::{Place, PlaceKind, places};
+use files_core::view::ViewMode;
 use files_core::view::ViewStore;
 use slint::platform::Key;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -16,23 +16,51 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 #[derive(Clone)]
-enum Action { Go(PathBuf), Tab(usize), Hidden, Mode(ViewMode), Column(usize), Apply, Terminal, CopyPath, NewTab }
+enum Action {
+    Go(PathBuf),
+    Tab(usize),
+    Hidden,
+    Mode(ViewMode),
+    Column(usize),
+    Apply,
+    Terminal,
+    CopyPath,
+    NewTab,
+}
 
 struct App {
-    ui: slint::Weak<AppWindow>, engine: Rc<Engine>, tabs: Vec<(TabId, TabState)>, current: usize, next_id: TabId,
-    capacity: usize, per_row: usize, status: String, places: Vec<Place>, palette: Vec<(String, Action)>,
+    ui: slint::Weak<AppWindow>,
+    engine: Rc<Engine>,
+    tabs: Vec<(TabId, TabState)>,
+    current: usize,
+    next_id: TabId,
+    capacity: usize,
+    per_row: usize,
+    status: String,
+    places: Vec<Place>,
+    palette: Vec<(String, Action)>,
 }
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
-fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> { APP.with(|a| a.borrow_mut().as_mut().map(f)) }
+fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.borrow_mut().as_mut().map(f))
+}
 
 pub fn title(id: ColumnId) -> &'static str {
     match id {
-        ColumnId::Name => "Name", ColumnId::Size => "Size", ColumnId::Modified => "Modified", ColumnId::Created => "Created",
-        ColumnId::Accessed => "Accessed", ColumnId::Permissions => "Permissions", ColumnId::Owner => "Owner",
-        ColumnId::Group => "Group", ColumnId::Mime => "Type", ColumnId::Extension => "Extension",
-        ColumnId::DeepSize => "Total size", ColumnId::Items => "Items",
+        ColumnId::Name => "Name",
+        ColumnId::Size => "Size",
+        ColumnId::Modified => "Modified",
+        ColumnId::Created => "Created",
+        ColumnId::Accessed => "Accessed",
+        ColumnId::Permissions => "Permissions",
+        ColumnId::Owner => "Owner",
+        ColumnId::Group => "Group",
+        ColumnId::Mime => "Type",
+        ColumnId::Extension => "Extension",
+        ColumnId::DeepSize => "Total size",
+        ColumnId::Items => "Items",
     }
 }
 
@@ -42,41 +70,124 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.global::<crate::Theme>().set_phosphor(cfg.phosphor);
     let store = ViewStore::open(&state_dir().join("views.db")).expect("view store");
     let (engine, events) = Engine::start(store, cfg);
-    let app = App { ui: ui.as_weak(), engine: Rc::new(engine), tabs: vec![], current: 0, next_id: 1, capacity: 30, per_row: 1, status: String::new(), places: places(), palette: vec![] };
+    let app = App {
+        ui: ui.as_weak(),
+        engine: Rc::new(engine),
+        tabs: vec![],
+        current: 0,
+        next_id: 1,
+        capacity: 30,
+        per_row: 1,
+        status: String::new(),
+        places: places(),
+        palette: vec![],
+    };
     APP.with(|a| *a.borrow_mut() = Some(app));
-    std::thread::spawn(move || for ev in events {
-        let _ = slint::invoke_from_event_loop(move || { with(|app| app.event(ev)); });
+    std::thread::spawn(move || {
+        for ev in events {
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|app| app.event(ev));
+            });
+        }
     });
     with(|app| app.new_tab(start));
-    ui.on_back(|| { with(|a| a.history(true)); });
-    ui.on_forward(|| { with(|a| a.history(false)); });
-    ui.on_up(|| { with(App::up); });
-    ui.on_go(|s| { with(|a| a.go(PathBuf::from(s.as_str()))); });
-    ui.on_new_tab(|| { with(|a| { let p = a.tab().cur.clone(); a.new_tab(p) }); });
-    ui.on_close_tab(|i| { with(|a| a.close_tab(i as usize)); });
-    ui.on_switch_tab(|i| { with(|a| { a.current = (i as usize).min(a.tabs.len() - 1); a.refresh(); }); });
-    ui.on_scrolled(|n| { with(|a| a.scroll_to(n.max(0) as usize)); });
-    ui.on_select(|n| { with(|a| { a.tab_mut().selected = Some(n as usize); a.refresh(); }); });
-    ui.on_activate(|n| { with(|a| a.activate(n as usize)); });
-    ui.on_sort(|i| { with(|a| { let v = a.tab().sort_by_visible_column(i as usize); a.set_view(v) }); });
-    ui.on_resize_column(|i, w| { with(|a| a.resize(i as usize, w as u32)); });
-    ui.on_capacity_changed(|n| { with(|a| {
-        a.capacity = n.max(1) as usize;
-        a.per_row = a.ui.upgrade().map_or(1, |u| u.get_per_row().max(1) as usize);
-        a.refresh();
-    }); });
-    ui.on_key(|text, ctrl, alt, shift| { with(|a| a.key(&text, ctrl, alt, shift)); });
-    ui.on_set_mode(|m| { with(|a| { let mut v = a.tab().view.clone(); v.mode = [ViewMode::List, ViewMode::Icons, ViewMode::Compact][m.clamp(0, 2) as usize]; a.set_view(v) }); });
-    ui.on_toggle_column(|i| { with(|a| { let v = toggle_column(&a.tab().view, i as usize); a.set_view(v) }); });
-    ui.on_move_column(|i, d| { with(|a| { let v = move_column(&a.tab().view, i as usize, d); a.set_view(v) }); });
-    ui.on_palette_query(|q| { with(|a| a.palette_query(&q)); });
-    ui.on_palette_run(|i| { with(|a| a.palette_run(i as usize)); });
+    ui.on_back(|| {
+        with(|a| a.history(true));
+    });
+    ui.on_forward(|| {
+        with(|a| a.history(false));
+    });
+    ui.on_up(|| {
+        with(App::up);
+    });
+    ui.on_go(|s| {
+        with(|a| a.go(PathBuf::from(s.as_str())));
+    });
+    ui.on_new_tab(|| {
+        with(|a| {
+            let p = a.tab().cur.clone();
+            a.new_tab(p)
+        });
+    });
+    ui.on_close_tab(|i| {
+        with(|a| a.close_tab(i as usize));
+    });
+    ui.on_switch_tab(|i| {
+        with(|a| {
+            a.current = (i as usize).min(a.tabs.len() - 1);
+            a.refresh();
+        });
+    });
+    ui.on_scrolled(|n| {
+        with(|a| a.scroll_to(n.max(0) as usize));
+    });
+    ui.on_select(|n| {
+        with(|a| {
+            a.tab_mut().selected = Some(n as usize);
+            a.refresh();
+        });
+    });
+    ui.on_activate(|n| {
+        with(|a| a.activate(n as usize));
+    });
+    ui.on_sort(|i| {
+        with(|a| {
+            let v = a.tab().sort_by_visible_column(i as usize);
+            a.set_view(v)
+        });
+    });
+    ui.on_resize_column(|i, w| {
+        with(|a| a.resize(i as usize, w as u32));
+    });
+    ui.on_capacity_changed(|n| {
+        with(|a| {
+            a.capacity = n.max(1) as usize;
+            a.per_row =
+                a.ui.upgrade()
+                    .map_or(1, |u| u.get_per_row().max(1) as usize);
+            a.refresh();
+        });
+    });
+    ui.on_key(|text, ctrl, alt, shift| {
+        with(|a| a.key(&text, ctrl, alt, shift));
+    });
+    ui.on_set_mode(|m| {
+        with(|a| {
+            let mut v = a.tab().view.clone();
+            v.mode = [ViewMode::List, ViewMode::Icons, ViewMode::Compact][m.clamp(0, 2) as usize];
+            a.set_view(v)
+        });
+    });
+    ui.on_toggle_column(|i| {
+        with(|a| {
+            let v = toggle_column(&a.tab().view, i as usize);
+            a.set_view(v)
+        });
+    });
+    ui.on_move_column(|i, d| {
+        with(|a| {
+            let v = move_column(&a.tab().view, i as usize, d);
+            a.set_view(v)
+        });
+    });
+    ui.on_palette_query(|q| {
+        with(|a| a.palette_query(&q));
+    });
+    ui.on_palette_run(|i| {
+        with(|a| a.palette_run(i as usize));
+    });
 }
 
 impl App {
-    fn tab(&self) -> &TabState { &self.tabs[self.current].1 }
-    fn tab_mut(&mut self) -> &mut TabState { &mut self.tabs[self.current].1 }
-    fn id(&self) -> TabId { self.tabs[self.current].0 }
+    fn tab(&self) -> &TabState {
+        &self.tabs[self.current].1
+    }
+    fn tab_mut(&mut self) -> &mut TabState {
+        &mut self.tabs[self.current].1
+    }
+    fn id(&self) -> TabId {
+        self.tabs[self.current].0
+    }
 
     fn new_tab(&mut self, path: PathBuf) {
         let id = self.next_id;
@@ -88,7 +199,9 @@ impl App {
     }
 
     fn close_tab(&mut self, i: usize) {
-        if self.tabs.len() == 1 || i >= self.tabs.len() { return; }
+        if self.tabs.len() == 1 || i >= self.tabs.len() {
+            return;
+        }
         let (id, _) = self.tabs.remove(i);
         self.engine.send(Command::CloseTab { tab: id });
         self.current = self.current.min(self.tabs.len() - 1);
@@ -110,13 +223,21 @@ impl App {
     }
 
     fn up(&mut self) {
-        if let Some(p) = self.tab().cur.parent().map(PathBuf::from) { self.go(p); }
+        if let Some(p) = self.tab().cur.parent().map(PathBuf::from) {
+            self.go(p);
+        }
     }
 
     fn activate(&mut self, i: usize) {
-        let Some(e) = self.tab().rows.entry(i) else { return };
+        let Some(e) = self.tab().rows.entry(i) else {
+            return;
+        };
         let (path, dir) = (e.path.clone(), e.is_dir());
-        if dir { self.go(path) } else { self.engine.send(Command::Open { path }) }
+        if dir {
+            self.go(path)
+        } else {
+            self.engine.send(Command::Open { path })
+        }
     }
 
     fn set_view(&mut self, v: files_core::view::ViewConfig) {
@@ -128,7 +249,9 @@ impl App {
 
     fn resize(&mut self, visible_i: usize, w: u32) {
         let mut v = self.tab().view.clone();
-        if let Some(c) = v.columns.iter_mut().filter(|c| c.visible).nth(visible_i) { c.width = w.max(40); }
+        if let Some(c) = v.columns.iter_mut().filter(|c| c.visible).nth(visible_i) {
+            c.width = w.max(40);
+        }
         self.set_view(v);
     }
 
@@ -143,57 +266,112 @@ impl App {
 
     fn palette_query(&mut self, q: &str) {
         let mut all: Vec<(String, Action)> = vec![];
-        for p in &self.places { all.push((format!("Go to {}", p.name), Action::Go(p.path.clone()))); }
-        for (i, (_, t)) in self.tabs.iter().enumerate() { all.push((format!("Tab: {}", t.cur.to_string_lossy()), Action::Tab(i))); }
+        for p in &self.places {
+            all.push((format!("Go to {}", p.name), Action::Go(p.path.clone())));
+        }
+        for (i, (_, t)) in self.tabs.iter().enumerate() {
+            all.push((format!("Tab: {}", t.cur.to_string_lossy()), Action::Tab(i)));
+        }
         all.push(("Show or hide hidden files".into(), Action::Hidden));
         all.push(("View: list".into(), Action::Mode(ViewMode::List)));
         all.push(("View: icons".into(), Action::Mode(ViewMode::Icons)));
         all.push(("View: compact".into(), Action::Mode(ViewMode::Compact)));
         for (i, c) in all_columns(&self.tab().view).iter().enumerate().skip(1) {
-            all.push((format!("Column: {} ({})", title(c.id), if c.visible { "hide" } else { "show" }), Action::Column(i)));
+            all.push((
+                format!(
+                    "Column: {} ({})",
+                    title(c.id),
+                    if c.visible { "hide" } else { "show" }
+                ),
+                Action::Column(i),
+            ));
         }
         all.push(("Apply this view to subfolders".into(), Action::Apply));
         all.push(("Open terminal here".into(), Action::Terminal));
         all.push(("Copy path".into(), Action::CopyPath));
         all.push(("New tab".into(), Action::NewTab));
-        self.palette = all.into_iter().filter(|(s, _)| fuzzy(q, s)).take(12).collect();
+        self.palette = all
+            .into_iter()
+            .filter(|(s, _)| fuzzy(q, s))
+            .take(12)
+            .collect();
         if let Some(ui) = self.ui.upgrade() {
-            let items: Vec<SharedString> = self.palette.iter().map(|(s, _)| s.as_str().into()).collect();
+            let items: Vec<SharedString> = self
+                .palette
+                .iter()
+                .map(|(s, _)| s.as_str().into())
+                .collect();
             ui.set_palette_items(ModelRc::new(VecModel::from(items)));
         }
     }
 
     fn palette_run(&mut self, i: usize) {
-        let Some((_, action)) = self.palette.get(i).cloned() else { return };
-        if let Some(ui) = self.ui.upgrade() { ui.invoke_close_overlays(); }
+        let Some((_, action)) = self.palette.get(i).cloned() else {
+            return;
+        };
+        if let Some(ui) = self.ui.upgrade() {
+            ui.invoke_close_overlays();
+        }
         let id = self.id();
         match action {
             Action::Go(p) => self.go(p),
-            Action::Tab(i) => { self.current = i.min(self.tabs.len() - 1); self.refresh(); }
-            Action::Hidden => { let mut v = self.tab().view.clone(); v.show_hidden = !v.show_hidden; self.set_view(v); }
-            Action::Mode(m) => { let mut v = self.tab().view.clone(); v.mode = m; self.set_view(v); }
-            Action::Column(c) => { let v = toggle_column(&self.tab().view, c); self.set_view(v); }
-            Action::Apply => self.engine.send(Command::ApplyToSubfolders { tab: id }),
-            Action::Terminal => self.engine.send(Command::OpenTerminal { dir: self.tab().cur.clone() }),
-            Action::CopyPath => {
-                let ok = std::process::Command::new("wl-copy").arg(&self.tab().cur).spawn().is_ok();
-                self.status = if ok { "Path copied".into() } else { "Could not copy: wl-copy is missing".into() };
+            Action::Tab(i) => {
+                self.current = i.min(self.tabs.len() - 1);
                 self.refresh();
             }
-            Action::NewTab => { let p = self.tab().cur.clone(); self.new_tab(p); }
+            Action::Hidden => {
+                let mut v = self.tab().view.clone();
+                v.show_hidden = !v.show_hidden;
+                self.set_view(v);
+            }
+            Action::Mode(m) => {
+                let mut v = self.tab().view.clone();
+                v.mode = m;
+                self.set_view(v);
+            }
+            Action::Column(c) => {
+                let v = toggle_column(&self.tab().view, c);
+                self.set_view(v);
+            }
+            Action::Apply => self.engine.send(Command::ApplyToSubfolders { tab: id }),
+            Action::Terminal => self.engine.send(Command::OpenTerminal {
+                dir: self.tab().cur.clone(),
+            }),
+            Action::CopyPath => {
+                let ok = std::process::Command::new("wl-copy")
+                    .arg(&self.tab().cur)
+                    .spawn()
+                    .is_ok();
+                self.status = if ok {
+                    "Path copied".into()
+                } else {
+                    "Could not copy: wl-copy is missing".into()
+                };
+                self.refresh();
+            }
+            Action::NewTab => {
+                let p = self.tab().cur.clone();
+                self.new_tab(p);
+            }
         }
     }
 
     fn select_move(&mut self, delta: isize) {
         let cap = self.capacity;
         let t = self.tab_mut();
-        if t.rows.is_empty() { return; }
+        if t.rows.is_empty() {
+            return;
+        }
         let last = t.rows.len() - 1;
         let cur = t.selected.map_or(0, |s| s as isize + delta);
         let s = cur.clamp(0, last as isize) as usize;
         t.selected = Some(s);
-        if s < t.first { t.first = s; }
-        if s >= t.first + cap { t.first = s + 1 - cap; }
+        if s < t.first {
+            t.first = s;
+        }
+        if s >= t.first + cap {
+            t.first = s + 1 - cap;
+        }
         let per = self.per_row.max(1);
         let t = self.tab_mut();
         t.first = (t.first / per) * per;
@@ -203,75 +381,181 @@ impl App {
     fn key(&mut self, text: &str, ctrl: bool, alt: bool, _shift: bool) {
         let is = |k: Key| text == SharedString::from(k).as_str();
         let page = self.capacity as isize;
-        if alt && is(Key::LeftArrow) { self.history(true); }
-        else if alt && is(Key::RightArrow) { self.history(false); }
-        else if (alt && is(Key::UpArrow)) || is(Key::Backspace) { self.up(); }
-        else if is(Key::Escape) { if let Some(ui) = self.ui.upgrade() { ui.invoke_close_overlays(); } }
-        else if ctrl && text.eq_ignore_ascii_case("k") { if let Some(ui) = self.ui.upgrade() { ui.invoke_open_palette(); } }
-        else if is(Key::UpArrow) { self.select_move(-(self.per_row as isize)); }
-        else if is(Key::DownArrow) { self.select_move(self.per_row as isize); }
-        else if is(Key::LeftArrow) && self.per_row > 1 { self.select_move(-1); }
-        else if is(Key::RightArrow) && self.per_row > 1 { self.select_move(1); }
-        else if is(Key::PageUp) { self.select_move(-page); }
-        else if is(Key::PageDown) { self.select_move(page); }
-        else if is(Key::Home) { self.select_move(isize::MIN / 2); }
-        else if is(Key::End) { self.select_move(isize::MAX / 2); }
-        else if is(Key::Return) { if let Some(s) = self.tab().selected { self.activate(s); } }
-        else if ctrl && text.eq_ignore_ascii_case("t") { let p = self.tab().cur.clone(); self.new_tab(p); }
-        else if ctrl && text.eq_ignore_ascii_case("w") { self.close_tab(self.current); }
-        else if ctrl && text.eq_ignore_ascii_case("l") { if let Some(ui) = self.ui.upgrade() { ui.invoke_edit_path(); } }
-        else if ctrl && text.eq_ignore_ascii_case("h") { let mut v = self.tab().view.clone(); v.show_hidden = !v.show_hidden; self.set_view(v); }
-        else if ctrl && text == "'" { self.engine.send(Command::OpenTerminal { dir: self.tab().cur.clone() }); }
+        if alt && is(Key::LeftArrow) {
+            self.history(true);
+        } else if alt && is(Key::RightArrow) {
+            self.history(false);
+        } else if (alt && is(Key::UpArrow)) || is(Key::Backspace) {
+            self.up();
+        } else if is(Key::Escape) {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.invoke_close_overlays();
+            }
+        } else if ctrl && text.eq_ignore_ascii_case("k") {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.invoke_open_palette();
+            }
+        } else if is(Key::UpArrow) {
+            self.select_move(-(self.per_row as isize));
+        } else if is(Key::DownArrow) {
+            self.select_move(self.per_row as isize);
+        } else if is(Key::LeftArrow) && self.per_row > 1 {
+            self.select_move(-1);
+        } else if is(Key::RightArrow) && self.per_row > 1 {
+            self.select_move(1);
+        } else if is(Key::PageUp) {
+            self.select_move(-page);
+        } else if is(Key::PageDown) {
+            self.select_move(page);
+        } else if is(Key::Home) {
+            self.select_move(isize::MIN / 2);
+        } else if is(Key::End) {
+            self.select_move(isize::MAX / 2);
+        } else if is(Key::Return) {
+            if let Some(s) = self.tab().selected {
+                self.activate(s);
+            }
+        } else if ctrl && text.eq_ignore_ascii_case("t") {
+            let p = self.tab().cur.clone();
+            self.new_tab(p);
+        } else if ctrl && text.eq_ignore_ascii_case("w") {
+            self.close_tab(self.current);
+        } else if ctrl && text.eq_ignore_ascii_case("l") {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.invoke_edit_path();
+            }
+        } else if ctrl && text.eq_ignore_ascii_case("h") {
+            let mut v = self.tab().view.clone();
+            v.show_hidden = !v.show_hidden;
+            self.set_view(v);
+        } else if ctrl && text == "'" {
+            self.engine.send(Command::OpenTerminal {
+                dir: self.tab().cur.clone(),
+            });
+        }
     }
 
     fn event(&mut self, ev: Event) {
-        if let Event::Notice(m) = &ev { self.status = m.clone(); self.refresh(); return; }
+        if let Event::Notice(m) = &ev {
+            self.status = m.clone();
+            self.refresh();
+            return;
+        }
         if let Event::DirGone { tab, parent, .. } = &ev {
-            if let (Some(i), Some(p)) = (self.tabs.iter().position(|t| t.0 == *tab), parent.clone()) {
+            if let (Some(i), Some(p)) = (self.tabs.iter().position(|t| t.0 == *tab), parent.clone())
+            {
                 self.tabs[i].1.error = Some("This folder was removed or moved".into());
                 self.engine.send(Command::OpenDir { tab: *tab, path: p });
             }
             return;
         }
         let tab = match &ev {
-            Event::DirStarted { tab, .. } | Event::Batch { tab, .. } | Event::DirDone { tab, .. }
-            | Event::DirError { tab, .. } | Event::Changed { tab, .. } => *tab,
+            Event::DirStarted { tab, .. }
+            | Event::Batch { tab, .. }
+            | Event::DirDone { tab, .. }
+            | Event::DirError { tab, .. }
+            | Event::Changed { tab, .. } => *tab,
             _ => return,
         };
-        let Some(i) = self.tabs.iter().position(|t| t.0 == tab) else { return };
-        if self.tabs[i].1.apply(ev) && i == self.current { self.refresh(); }
+        let Some(i) = self.tabs.iter().position(|t| t.0 == tab) else {
+            return;
+        };
+        if self.tabs[i].1.apply(ev) && i == self.current {
+            self.refresh();
+        }
     }
 
     fn refresh(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let t = self.tab();
-        let tabs: Vec<TabInfo> = self.tabs.iter().map(|(_, s)| TabInfo {
-            title: s.cur.file_name().map_or_else(|| s.cur.to_string_lossy(), |n| n.to_string_lossy()).as_ref().into() }).collect();
+        let tabs: Vec<TabInfo> = self
+            .tabs
+            .iter()
+            .map(|(_, s)| TabInfo {
+                title: s
+                    .cur
+                    .file_name()
+                    .map_or_else(|| s.cur.to_string_lossy(), |n| n.to_string_lossy())
+                    .as_ref()
+                    .into(),
+            })
+            .collect();
         ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
         ui.set_current_tab(self.current as i32);
         ui.set_path(t.cur.to_string_lossy().as_ref().into());
         ui.set_can_back(!t.back.is_empty());
         ui.set_can_forward(!t.fwd.is_empty());
-        let cols: Vec<ColumnHeader> = t.view.columns.iter().filter(|c| c.visible).map(|c| ColumnHeader {
-            title: title(c.id).into(), width: c.width as f32, sorted: t.view.sort.col == c.id, desc: t.view.sort.desc }).collect();
+        let cols: Vec<ColumnHeader> = t
+            .view
+            .columns
+            .iter()
+            .filter(|c| c.visible)
+            .map(|c| ColumnHeader {
+                title: title(c.id).into(),
+                width: c.width as f32,
+                sorted: t.view.sort.col == c.id,
+                desc: t.view.sort.desc,
+            })
+            .collect();
         ui.set_columns(ModelRc::new(VecModel::from(cols)));
-        let rows: Vec<Row> = t.rows.window(t.first, self.capacity).into_iter().enumerate().map(|(k, cells)| {
-            let i = t.first + k;
-            Row { cells: ModelRc::new(VecModel::from(cells.into_iter().map(SharedString::from).collect::<Vec<_>>())),
-                  is_dir: t.rows.entry(i).is_some_and(|e| e.is_dir()), selected: t.selected == Some(i) }
-        }).collect();
+        let rows: Vec<Row> = t
+            .rows
+            .window(t.first, self.capacity)
+            .into_iter()
+            .enumerate()
+            .map(|(k, cells)| {
+                let i = t.first + k;
+                Row {
+                    cells: ModelRc::new(VecModel::from(
+                        cells
+                            .into_iter()
+                            .map(SharedString::from)
+                            .collect::<Vec<_>>(),
+                    )),
+                    is_dir: t.rows.entry(i).is_some_and(|e| e.is_dir()),
+                    selected: t.selected == Some(i),
+                }
+            })
+            .collect();
         ui.set_rows(ModelRc::new(VecModel::from(rows)));
         ui.set_total(t.rows.len() as i32);
         ui.set_first(t.first as i32);
-        let status = match &t.error { Some(e) => e.clone(), None if !self.status.is_empty() => self.status.clone(),
-                                      None => format!("{} items", t.rows.len()) };
+        let status = match &t.error {
+            Some(e) => e.clone(),
+            None if !self.status.is_empty() => self.status.clone(),
+            None => format!("{} items", t.rows.len()),
+        };
         ui.set_status(status.into());
-        ui.set_mode(match t.view.mode { ViewMode::List => 0, ViewMode::Icons => 1, ViewMode::Compact => 2 });
-        let icon = |k: PlaceKind| match k { PlaceKind::Home => "⌂", PlaceKind::XdgDir => "▸", PlaceKind::Bookmark => "★", PlaceKind::Mount => "⛁", PlaceKind::Trash => "♲" };
-        let places: Vec<PlaceItem> = self.places.iter().map(|p| PlaceItem { name: p.name.as_str().into(),
-            path: p.path.to_string_lossy().as_ref().into(), icon: icon(p.kind).into(), current: p.path == t.cur }).collect();
+        ui.set_mode(match t.view.mode {
+            ViewMode::List => 0,
+            ViewMode::Icons => 1,
+            ViewMode::Compact => 2,
+        });
+        let icon = |k: PlaceKind| match k {
+            PlaceKind::Home => "⌂",
+            PlaceKind::XdgDir => "▸",
+            PlaceKind::Bookmark => "★",
+            PlaceKind::Mount => "⛁",
+            PlaceKind::Trash => "♲",
+        };
+        let places: Vec<PlaceItem> = self
+            .places
+            .iter()
+            .map(|p| PlaceItem {
+                name: p.name.as_str().into(),
+                path: p.path.to_string_lossy().as_ref().into(),
+                icon: icon(p.kind).into(),
+                current: p.path == t.cur,
+            })
+            .collect();
         ui.set_places(ModelRc::new(VecModel::from(places)));
-        let choices: Vec<ColumnChoice> = all_columns(&t.view).iter().map(|c| ColumnChoice { title: title(c.id).into(), visible: c.visible }).collect();
+        let choices: Vec<ColumnChoice> = all_columns(&t.view)
+            .iter()
+            .map(|c| ColumnChoice {
+                title: title(c.id).into(),
+                visible: c.visible,
+            })
+            .collect();
         ui.set_column_choices(ModelRc::new(VecModel::from(choices)));
     }
 }

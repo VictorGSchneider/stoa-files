@@ -7,17 +7,29 @@ use std::time::{Duration, Instant};
 
 fn rss_mb() -> f64 {
     let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    s.lines().find(|l| l.starts_with("VmRSS:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|k| k.parse::<f64>().ok()).unwrap_or(0.0) / 1024.0
+    s.lines()
+        .find(|l| l.starts_with("VmRSS:"))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|k| k.parse::<f64>().ok())
+        .unwrap_or(0.0)
+        / 1024.0
 }
 
 fn cpu_ticks() -> u64 {
     let s = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    let f: Vec<&str> = s.rsplit_once(')').map(|(_, r)| r.split_whitespace().collect()).unwrap_or_default();
-    f.get(11).and_then(|u| u.parse::<u64>().ok()).unwrap_or(0) + f.get(12).and_then(|u| u.parse::<u64>().ok()).unwrap_or(0)
+    let f: Vec<&str> = s
+        .rsplit_once(')')
+        .map(|(_, r)| r.split_whitespace().collect())
+        .unwrap_or_default();
+    f.get(11).and_then(|u| u.parse::<u64>().ok()).unwrap_or(0)
+        + f.get(12).and_then(|u| u.parse::<u64>().ok()).unwrap_or(0)
 }
 
 fn main() {
-    let count: usize = std::env::args().nth(1).and_then(|c| c.parse().ok()).unwrap_or(1000);
+    let count: usize = std::env::args()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(1000);
     let tmp = tempfile::tempdir().unwrap();
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", tmp.path().join("cfg"));
@@ -26,13 +38,18 @@ fn main() {
     }
     let dir = tmp.path().join("d");
     std::fs::create_dir(&dir).unwrap();
-    for i in 0..count { std::fs::File::create(dir.join(format!("file {i}.txt"))).unwrap(); }
+    for i in 0..count {
+        std::fs::File::create(dir.join(format!("file {i}.txt"))).unwrap();
+    }
 
     let t0 = Instant::now();
     let ui = stoa_files::AppWindow::new().unwrap();
     ui.window().set_size(slint::PhysicalSize::new(980, 640));
     stoa_files::wiring::setup(&ui, dir);
-    let (first, done) = (Rc::new(Cell::new(None::<Duration>)), Rc::new(Cell::new(None::<Duration>)));
+    let (first, done) = (
+        Rc::new(Cell::new(None::<Duration>)),
+        Rc::new(Cell::new(None::<Duration>)),
+    );
     let w = ui.as_weak();
     let poll = slint::Timer::default();
     let (f2, d2) = (first.clone(), done.clone());
@@ -59,12 +76,28 @@ fn main() {
     let p3 = p2.clone();
     let d4 = done.clone();
     let stopper = slint::Timer::default();
-    stopper.start(slint::TimerMode::Repeated, Duration::from_millis(50), move || { if d4.get().is_some() { p3.stop(); } });
+    stopper.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(50),
+        move || {
+            if d4.get().is_some() {
+                p3.stop();
+            }
+        },
+    );
     let s2 = Rc::new(stopper);
     let s3 = s2.clone();
     let d5 = done.clone();
     let stopper2 = slint::Timer::default();
-    stopper2.start(slint::TimerMode::Repeated, Duration::from_millis(500), move || { if d5.get().is_some() { s3.stop(); } });
+    stopper2.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(500),
+        move || {
+            if d5.get().is_some() {
+                s3.stop();
+            }
+        },
+    );
     ui.run().unwrap();
     drop((p2, s2, stopper2));
 }

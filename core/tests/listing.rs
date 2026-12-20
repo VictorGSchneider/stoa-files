@@ -7,25 +7,44 @@ use std::os::unix::fs::PermissionsExt;
 
 fn all(dir: &std::path::Path, batch: usize) -> (Vec<usize>, Vec<Entry>) {
     let (mut sizes, mut out) = (vec![], vec![]);
-    read_dir(dir, batch, |b| { sizes.push(b.len()); out.extend(b); true }).unwrap();
+    read_dir(dir, batch, |b| {
+        sizes.push(b.len());
+        out.extend(b);
+        true
+    })
+    .unwrap();
     (sizes, out)
 }
 
 #[test]
 fn lists_all_in_batches() {
     let d = tempfile::tempdir().unwrap();
-    for i in 0..1234 { std::fs::write(d.path().join(format!("f{i}")), b"").unwrap(); }
+    for i in 0..1234 {
+        std::fs::write(d.path().join(format!("f{i}")), b"").unwrap();
+    }
     let (sizes, out) = all(d.path(), 500);
     assert_eq!(sizes, vec![500, 500, 234]);
-    assert_eq!(out.iter().map(|e| e.name.clone()).collect::<HashSet<_>>().len(), 1234);
+    assert_eq!(
+        out.iter()
+            .map(|e| e.name.clone())
+            .collect::<HashSet<_>>()
+            .len(),
+        1234
+    );
 }
 
 #[test]
 fn cancel_stops() {
     let d = tempfile::tempdir().unwrap();
-    for i in 0..20 { std::fs::write(d.path().join(format!("f{i}")), b"").unwrap(); }
+    for i in 0..20 {
+        std::fs::write(d.path().join(format!("f{i}")), b"").unwrap();
+    }
     let mut calls = 0;
-    read_dir(d.path(), 5, |_| { calls += 1; false }).unwrap();
+    read_dir(d.path(), 5, |_| {
+        calls += 1;
+        false
+    })
+    .unwrap();
     assert_eq!(calls, 1);
 }
 

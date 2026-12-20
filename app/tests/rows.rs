@@ -5,10 +5,17 @@ use std::path::Path;
 
 fn ent(name: &str) -> Entry {
     let mut e = Entry::from_path(&Path::new("/nonexistent-stoa").join(name));
-    e.error = None; e.kind = Kind::File; e
+    e.error = None;
+    e.kind = Kind::File;
+    e
 }
 
-fn names(r: &Rows) -> Vec<String> { r.window(0, r.len()).into_iter().map(|c| c[0].clone()).collect() }
+fn names(r: &Rows) -> Vec<String> {
+    r.window(0, r.len())
+        .into_iter()
+        .map(|c| c[0].clone())
+        .collect()
+}
 
 #[test]
 fn window_end() {
@@ -22,7 +29,10 @@ fn hidden_filtered() {
     let mut r = Rows::new(&ViewConfig::default());
     r.extend(vec![ent(".x"), ent("a")]);
     assert_eq!(names(&r), ["a"]);
-    r.set_view(&ViewConfig { show_hidden: true, ..ViewConfig::default() });
+    r.set_view(&ViewConfig {
+        show_hidden: true,
+        ..ViewConfig::default()
+    });
     assert_eq!(names(&r), [".x", "a"]);
 }
 
@@ -48,9 +58,14 @@ fn cells_follow_visible_columns() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing only means something in release")]
 fn extend_perf() {
-    let all: Vec<Entry> = (0..100_000).map(|i| ent(&format!("file {} {i}", i % 97))).collect();
+    let all: Vec<Entry> = (0..100_000)
+        .map(|i| ent(&format!("file {} {i}", i % 97)))
+        .collect();
     let t = std::time::Instant::now();
     let mut r = Rows::new(&ViewConfig::default());
-    for chunk in all.chunks(500) { r.extend(chunk.to_vec()); let _ = r.window(0, 40); }
+    for chunk in all.chunks(500) {
+        r.extend(chunk.to_vec());
+        let _ = r.window(0, 40);
+    }
     assert!(t.elapsed().as_millis() < 1000, "{:?}", t.elapsed());
 }

@@ -5,7 +5,9 @@ use files_core::view::ViewConfig;
 use std::path::{Path, PathBuf};
 use stoa_files::state::TabState;
 
-fn p(s: &str) -> PathBuf { PathBuf::from(s) }
+fn p(s: &str) -> PathBuf {
+    PathBuf::from(s)
+}
 
 #[test]
 fn history_back_forward() {
@@ -29,17 +31,33 @@ fn sort_click() {
     assert!(!v.sort.desc);
     let mut t2 = TabState::new(p("/a"));
     t2.view = v;
-    assert!(t2.sort_by_visible_column(1).sort.desc, "second click reverses");
+    assert!(
+        t2.sort_by_visible_column(1).sort.desc,
+        "second click reverses"
+    );
 }
 
 #[test]
 fn stale_gen_ignored() {
     let mut t = TabState::new(p("/a"));
-    t.apply(Event::DirStarted { tab: 1, generation: 5, path: p("/a"), view: ViewConfig::default() });
+    t.apply(Event::DirStarted {
+        tab: 1,
+        generation: 5,
+        path: p("/a"),
+        view: ViewConfig::default(),
+    });
     let e = Entry::from_path(Path::new("/nonexistent-stoa/x"));
-    assert!(!t.apply(Event::Batch { tab: 1, generation: 4, entries: vec![e.clone()] }));
+    assert!(!t.apply(Event::Batch {
+        tab: 1,
+        generation: 4,
+        entries: vec![e.clone()]
+    }));
     assert_eq!(t.rows.len(), 0);
-    assert!(t.apply(Event::Batch { tab: 1, generation: 5, entries: vec![e] }));
+    assert!(t.apply(Event::Batch {
+        tab: 1,
+        generation: 5,
+        entries: vec![e]
+    }));
     assert_eq!(t.rows.len(), 1);
 }
 
@@ -66,5 +84,11 @@ fn column_choices_toggle_and_move() {
     assert!(all_columns(&v2)[4].visible);
     let v3 = move_column(&v, 1, -1);
     assert_eq!(v3.columns[0].id, ColumnId::Size);
-    assert_eq!(move_column(&v, 0, -1), ViewConfig { columns: all_columns(&v), ..v.clone() });
+    assert_eq!(
+        move_column(&v, 0, -1),
+        ViewConfig {
+            columns: all_columns(&v),
+            ..v.clone()
+        }
+    );
 }

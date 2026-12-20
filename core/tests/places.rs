@@ -1,4 +1,4 @@
-use files_core::places::{places_from, PlaceKind};
+use files_core::places::{PlaceKind, places_from};
 use std::path::Path;
 
 const USER_DIRS: &str = "# comment\nXDG_DOCUMENTS_DIR=\"$HOME/Documentos\"\nXDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\nXDG_DESKTOP_DIR=\"$HOME/\"\n";
@@ -34,7 +34,16 @@ fn reads_all_sources() {
 #[test]
 fn skips_noise() {
     let v = places_from(Path::new("/home/u"), USER_DIRS, BOOKMARKS, MOUNTS);
-    for p in ["/proc", "/sys", "/tmp", "/", "/run/user/1000/doc"] { assert_eq!(find(&v, p), None, "{p}"); }
-    assert!(!v.iter().any(|x| x.path.to_string_lossy().starts_with("sftp")));
-    assert_eq!(v.iter().filter(|x| x.path == Path::new("/home/u")).count(), 1, "$HOME/ is not a second entry");
+    for p in ["/proc", "/sys", "/tmp", "/", "/run/user/1000/doc"] {
+        assert_eq!(find(&v, p), None, "{p}");
+    }
+    assert!(
+        !v.iter()
+            .any(|x| x.path.to_string_lossy().starts_with("sftp"))
+    );
+    assert_eq!(
+        v.iter().filter(|x| x.path == Path::new("/home/u")).count(),
+        1,
+        "$HOME/ is not a second entry"
+    );
 }

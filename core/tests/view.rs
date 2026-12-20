@@ -2,14 +2,23 @@ use files_core::config::Config;
 use files_core::view::{ViewConfig, ViewMode, ViewStore};
 use std::fs;
 
-fn store(d: &std::path::Path) -> ViewStore { ViewStore::open(&d.join("views.db")).unwrap() }
-fn icons() -> ViewConfig { ViewConfig { mode: ViewMode::Icons, ..ViewConfig::default() } }
+fn store(d: &std::path::Path) -> ViewStore {
+    ViewStore::open(&d.join("views.db")).unwrap()
+}
+fn icons() -> ViewConfig {
+    ViewConfig {
+        mode: ViewMode::Icons,
+        ..ViewConfig::default()
+    }
+}
 
 #[test]
 fn fixed_per_folder() {
     let t = tempfile::tempdir().unwrap();
     let (a, b, c) = (t.path().join("a"), t.path().join("b"), t.path().join("c"));
-    for p in [&a, &b, &c] { fs::create_dir(p).unwrap(); }
+    for p in [&a, &b, &c] {
+        fs::create_dir(p).unwrap();
+    }
     let s = store(t.path());
     s.put(&a, &ViewConfig::default()).unwrap();
     s.put(&b, &icons()).unwrap();
@@ -59,7 +68,11 @@ fn apply_to_subfolders() {
 fn config_roundtrip() {
     let t = tempfile::tempdir().unwrap();
     unsafe { std::env::set_var("XDG_CONFIG_HOME", t.path()) };
-    let c = Config { phosphor: true, terminal: Some("foot".into()), ..Config::default() };
+    let c = Config {
+        phosphor: true,
+        terminal: Some("foot".into()),
+        ..Config::default()
+    };
     c.save().unwrap();
     let back = Config::load();
     assert!(back.phosphor);

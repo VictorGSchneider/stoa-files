@@ -5,45 +5,82 @@
 //! means the folder was renamed. A folder that only reuses an inode is new.
 use crate::columns::{ColumnId, SortSpec};
 use crate::config::Config;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum ViewMode { #[default] List, Icons, Compact }
+pub enum ViewMode {
+    #[default]
+    List,
+    Icons,
+    Compact,
+}
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-pub struct ColumnSpec { pub id: ColumnId, pub width: u32, pub visible: bool }
+pub struct ColumnSpec {
+    pub id: ColumnId,
+    pub width: u32,
+    pub visible: bool,
+}
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[serde(default)]
-pub struct ViewConfig { pub mode: ViewMode, pub columns: Vec<ColumnSpec>, pub sort: SortSpec, pub show_hidden: bool, pub zoom: u8 }
+pub struct ViewConfig {
+    pub mode: ViewMode,
+    pub columns: Vec<ColumnSpec>,
+    pub sort: SortSpec,
+    pub show_hidden: bool,
+    pub zoom: u8,
+}
 
 impl Default for ViewConfig {
     fn default() -> Self {
-        let col = |id, width| ColumnSpec { id, width, visible: true };
+        let col = |id, width| ColumnSpec {
+            id,
+            width,
+            visible: true,
+        };
         ViewConfig {
             mode: ViewMode::List,
-            columns: vec![col(ColumnId::Name, 320), col(ColumnId::Size, 90), col(ColumnId::Modified, 140), col(ColumnId::Mime, 160)],
-            sort: SortSpec { col: ColumnId::Name, desc: false, dirs_first: true },
-            show_hidden: false, zoom: 100,
+            columns: vec![
+                col(ColumnId::Name, 320),
+                col(ColumnId::Size, 90),
+                col(ColumnId::Modified, 140),
+                col(ColumnId::Mime, 160),
+            ],
+            sort: SortSpec {
+                col: ColumnId::Name,
+                desc: false,
+                dirs_first: true,
+            },
+            show_hidden: false,
+            zoom: 100,
         }
     }
 }
 
-pub struct ViewStore { db: Connection }
+pub struct ViewStore {
+    db: Connection,
+}
 
 fn identity(dir: &Path) -> Option<(i64, i64, i64)> {
     let m = std::fs::metadata(dir).ok()?;
-    let birth = m.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as i64);
+    let birth = m
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos() as i64);
     Some((m.dev() as i64, m.ino() as i64, birth))
 }
 
 impl ViewStore {
     pub fn open(db: &Path) -> rusqlite::Result<ViewStore> {
-        if let Some(p) = db.parent() { let _ = std::fs::create_dir_all(p); }
+        if let Some(p) = db.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
         let db = Connection::open(db)?;
         db.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS views (path BLOB PRIMARY KEY, dev INTEGER, ino INTEGER, birth INTEGER, json TEXT);
@@ -54,28 +91,53 @@ impl ViewStore {
     pub fn get(&self, dir: &Path) -> Option<ViewConfig> {
         let id = identity(dir)?;
         let key = dir.as_os_str().as_bytes();
-        let by_path: Option<(i64, i64, i64, String)> = self.db.query_row(
-            "SELECT dev, ino, birth, json FROM views WHERE path = ?1", params![key],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().ok()?;
+        let by_path: Option<(i64, i64, i64, String)> = self
+            .db
+            .query_row(
+                "SELECT dev, ino, birth, json FROM views WHERE path = ?1",
+                params![key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .ok()?;
         if let Some((dev, ino, birth, json)) = by_path {
-            if (dev, ino, birth) == id { return serde_json::from_str(&json).ok(); }
-            let _ = self.db.execute("DELETE FROM views WHERE path = ?1", params![key]);
+            if (dev, ino, birth) == id {
+                return serde_json::from_str(&json).ok();
+            }
+            let _ = self
+                .db
+                .execute("DELETE FROM views WHERE path = ?1", params![key]);
         }
-        let moved: Option<String> = self.db.query_row(
-            "SELECT json FROM views WHERE dev = ?1 AND ino = ?2 AND birth = ?3", params![id.0, id.1, id.2],
-            |r| r.get(0)).optional().ok()?;
+        let moved: Option<String> = self
+            .db
+            .query_row(
+                "SELECT json FROM views WHERE dev = ?1 AND ino = ?2 AND birth = ?3",
+                params![id.0, id.1, id.2],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()?;
         let json = moved?;
-        let _ = self.db.execute("UPDATE views SET path = ?1 WHERE dev = ?2 AND ino = ?3 AND birth = ?4",
-            params![key, id.0, id.1, id.2]);
+        let _ = self.db.execute(
+            "UPDATE views SET path = ?1 WHERE dev = ?2 AND ino = ?3 AND birth = ?4",
+            params![key, id.0, id.1, id.2],
+        );
         serde_json::from_str(&json).ok()
     }
 
     pub fn put(&self, dir: &Path, v: &ViewConfig) -> rusqlite::Result<()> {
-        let Some(id) = identity(dir) else { return Ok(()) };
+        let Some(id) = identity(dir) else {
+            return Ok(());
+        };
         let json = serde_json::to_string(v).expect("view serializes");
-        self.db.execute("DELETE FROM views WHERE dev = ?1 AND ino = ?2 AND birth = ?3", params![id.0, id.1, id.2])?;
-        self.db.execute("INSERT OR REPLACE INTO views VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![dir.as_os_str().as_bytes(), id.0, id.1, id.2, json])?;
+        self.db.execute(
+            "DELETE FROM views WHERE dev = ?1 AND ino = ?2 AND birth = ?3",
+            params![id.0, id.1, id.2],
+        )?;
+        self.db.execute(
+            "INSERT OR REPLACE INTO views VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![dir.as_os_str().as_bytes(), id.0, id.1, id.2, json],
+        )?;
         Ok(())
     }
 
@@ -88,7 +150,9 @@ impl ViewStore {
         let mut n = 0;
         let mut stack = vec![dir.to_path_buf()];
         while let Some(d) = stack.pop() {
-            let Ok(items) = std::fs::read_dir(&d) else { continue };
+            let Ok(items) = std::fs::read_dir(&d) else {
+                continue;
+            };
             for item in items.flatten() {
                 if item.file_type().is_ok_and(|t| t.is_dir()) {
                     self.put(&item.path(), v)?;
