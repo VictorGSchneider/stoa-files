@@ -1,0 +1,12 @@
+[package]
+name = "files-app"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+files-core = { path = "../core" }
+inotify = "0.11.5"
+
+[dev-dependencies]
+tempfile = "3.27.0"
