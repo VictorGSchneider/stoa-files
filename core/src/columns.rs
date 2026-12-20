@@ -89,7 +89,7 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 }
 
 fn by(col: ColumnId, a: &Entry, b: &Entry) -> Ordering {
-    let name = || natural_cmp(&a.display_name(), &b.display_name());
+    let name = || natural_cmp(&a.name.to_string_lossy(), &b.name.to_string_lossy());
     let o = match col {
         ColumnId::Name => Ordering::Equal,
         ColumnId::Size => a.size.cmp(&b.size),
@@ -103,12 +103,12 @@ fn by(col: ColumnId, a: &Entry, b: &Entry) -> Ordering {
     o.then_with(name)
 }
 
-pub fn sort(entries: &mut [Entry], spec: &SortSpec) {
-    entries.sort_by(|a, b| {
-        if spec.dirs_first && a.is_dir() != b.is_dir() {
-            return if a.is_dir() { Ordering::Less } else { Ordering::Greater };
-        }
-        let o = by(spec.col, a, b);
-        if spec.desc { o.reverse() } else { o }
-    });
+pub fn compare(spec: &SortSpec, a: &Entry, b: &Entry) -> Ordering {
+    if spec.dirs_first && a.is_dir() != b.is_dir() {
+        return if a.is_dir() { Ordering::Less } else { Ordering::Greater };
+    }
+    let o = by(spec.col, a, b);
+    if spec.desc { o.reverse() } else { o }
 }
+
+pub fn sort(entries: &mut [Entry], spec: &SortSpec) { entries.sort_by(|a, b| compare(spec, a, b)); }
