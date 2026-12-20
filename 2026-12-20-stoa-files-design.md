@@ -162,7 +162,7 @@ Workspace Cargo:
 - Locksmith: matar processo de outro usuário (elevado).
 
 ## Riscos
-- **Drag-and-drop externo no Slint/Wayland**: o suporte do Slint a DnD com outros apps é limitado. Precisa de spike cedo. Se não der, a v1 faz só DnD interno mais copiar/colar com `wl-clipboard` (text/uri-list).
+- **Drag-and-drop externo no Wayland**: confirmado no spike (`docs/spikes.md`) que nem o Slint 1.19 nem o winit 0.30 fazem drop entre apps no Wayland. Decidido por Vick: **implementar o drop de arquivo no Wayland por conta própria** (Fase 2): `wl_data_device` na mesma conexão da janela, `text/uri-list`, tanto entrando quanto saindo. Plano B: copiar/colar com `wl-copy`/`wl-paste`.
 - **Menu de contexto e popups no Slint**: dá para fazer com `PopupWindow`, mas sem submenus nativos. Submenus serão componentes próprios.
 - **Thumbnails**: gerar ou ler o cache freedesktop (`~/.cache/thumbnails`) em Rust.
 
