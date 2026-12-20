@@ -1,0 +1,20 @@
+[package]
+name = "stoa-files"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "stoa_files"
+
+[dependencies]
+files-core = { path = "../core" }
+files-app = { path = "../app" }
+slint = "1.19"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[dev-dependencies]
+png = "0.18.1"
+tempfile = "3.27.0"

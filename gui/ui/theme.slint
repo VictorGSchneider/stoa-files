@@ -1,0 +1,21 @@
+// StoaLinux palette (stoa-brand-guidelines). Phosphor mode swaps to a mono
+// green-amber look; it is drawn with flat colors only, never per-frame effects.
+export global Theme {
+    in-out property <bool> phosphor: false;
+    out property <color> bg-dark: phosphor ? #0b0f0a : #1a1714;
+    out property <color> bg: phosphor ? #0e130d : #211e19;
+    out property <color> bg-light: phosphor ? #152014 : #2d2921;
+    out property <color> fg: phosphor ? #9fe39a : #d4cfc4;
+    out property <color> fg-dim: phosphor ? #6fa86b : #a89f91;
+    out property <color> fg-dark: phosphor ? #4a7046 : #7a7267;
+    out property <color> accent: phosphor ? #e3b45a : #c49a5c;
+    out property <color> accent-hover: phosphor ? #f0c46c : #d4a84b;
+    out property <color> on-accent: phosphor ? #0b0f0a : #1a1714;
+    out property <color> folder: phosphor ? #b9f0b4 : #c4b08a;
+    out property <color> error: #b36b5a;
+    out property <color> border: phosphor ? #2b4a28 : #6e6a62;
+    out property <string> ui-font: phosphor ? "JetBrains Mono" : "EB Garamond";
+    out property <string> mono-font: "JetBrains Mono";
+    out property <length> row-height: 24px;
+    out property <length> font-size: 14px;
+}

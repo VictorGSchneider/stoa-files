@@ -1,0 +1,90 @@
+// The list holds only the rows on screen; Rust owns the order and the scroll
+// position (`first`), so nothing is ever placed past ~32000 px.
+import { Theme } from "theme.slint";
+
+export struct ColumnHeader { title: string, width: length, sorted: bool, desc: bool }
+export struct Row { cells: [string], is-dir: bool, selected: bool }
+
+export component FileList inherits Rectangle {
+    in property <[ColumnHeader]> columns;
+    in property <[Row]> rows;
+    in property <int> total;
+    in property <int> first;
+    out property <int> capacity: max(1, floor((self.height - Theme.row-height) / Theme.row-height));
+    callback scrolled(int);
+    callback activate(int);
+    callback select(int);
+    callback sort(int);
+    callback resize-column(int, length);
+    background: Theme.bg;
+    clip: true;
+
+    // Header
+    Rectangle {
+        y: 0; height: Theme.row-height; background: Theme.bg-light;
+        HorizontalLayout {
+            padding-left: 8px;
+            for col[i] in columns: Rectangle {
+                width: col.width;
+                Text {
+                    x: 4px; width: parent.width - 12px;
+                    text: col.title + (col.sorted ? (col.desc ? " ▼" : " ▲") : "");
+                    color: col.sorted ? Theme.accent : Theme.fg-dim;
+                    font-family: Theme.ui-font; font-size: Theme.font-size; vertical-alignment: center; overflow: elide;
+                }
+                TouchArea { width: parent.width - 6px; x: 0; clicked => { sort(i); } }
+                Rectangle {
+                    x: parent.width - 6px; width: 6px; background: grip.has-hover ? Theme.border : transparent;
+                    grip := TouchArea {
+                        mouse-cursor: col-resize;
+                        moved => { resize-column(i, max(40px, col.width + self.mouse-x - self.pressed-x)); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Body
+    body := TouchArea {
+        y: Theme.row-height; height: parent.height - Theme.row-height; width: parent.width - 10px;
+        scroll-event(e) => {
+            scrolled(e.delta-y < 0 ? first + 3 : first - 3);
+            accept
+        }
+    }
+    for row[r] in rows: Rectangle {
+        y: Theme.row-height * (r + 1); x: 0; height: Theme.row-height; width: parent.width - 10px;
+        background: row.selected ? Theme.accent : (Math.mod(first + r, 2) == 0 ? Theme.bg : Theme.bg-dark);
+        HorizontalLayout {
+            padding-left: 8px;
+            for c[i] in row.cells: Text {
+                width: i < columns.length ? columns[i].width : 0px;
+                text: (i == 0 && row.is-dir ? "▸ " : "") + c;
+                color: row.selected ? Theme.on-accent : (i == 0 && row.is-dir ? Theme.folder : (i == 0 ? Theme.fg : Theme.fg-dim));
+                font-family: i == 0 ? Theme.ui-font : Theme.mono-font; font-size: Theme.font-size - (i == 0 ? 0px : 2px);
+                vertical-alignment: center; overflow: elide;
+            }
+        }
+        TouchArea {
+            clicked => { select(first + r); }
+            double-clicked => { activate(first + r); }
+            scroll-event(e) => { scrolled(e.delta-y < 0 ? first + 3 : first - 3); accept }
+        }
+    }
+
+    // Scrollbar: proportional, driven by `first`.
+    if total > capacity: Rectangle {
+        x: parent.width - 10px; y: Theme.row-height; width: 10px; height: parent.height - Theme.row-height;
+        background: Theme.bg-dark;
+        thumb := Rectangle {
+            property <float> frac: capacity / total;
+            height: max(20px, parent.height * frac);
+            y: (parent.height - self.height) * first / max(1, total - capacity);
+            width: 8px; x: 1px; border-radius: 3px; background: bar.pressed ? Theme.accent : Theme.border;
+        }
+        bar := TouchArea {
+            moved => { scrolled(floor((self.mouse-y / parent.height) * total)); }
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { scrolled(floor((self.mouse-y / parent.height) * total)); } }
+        }
+    }
+}
