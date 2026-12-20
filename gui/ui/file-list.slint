@@ -16,6 +16,7 @@ export component FileList inherits Rectangle {
     callback select(int);
     callback sort(int);
     callback resize-column(int, length);
+    callback resize-done();
     background: Theme.bg;
     clip: true;
 
@@ -38,6 +39,7 @@ export component FileList inherits Rectangle {
                     grip := TouchArea {
                         mouse-cursor: col-resize;
                         moved => { resize-column(i, max(40px, col.width + self.mouse-x - self.pressed-x)); }
+                        pointer-event(e) => { if (e.kind == PointerEventKind.up) { resize-done(); } }
                     }
                 }
             }

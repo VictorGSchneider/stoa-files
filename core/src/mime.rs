@@ -51,13 +51,18 @@ fn load() -> Globs {
 pub fn mime_of(name: &OsStr) -> &'static str {
     static GLOBS: OnceLock<Globs> = OnceLock::new();
     let g = GLOBS.get_or_init(load);
-    let name = name.to_string_lossy().to_lowercase();
-    if let Some(m) = g.literal.get(&name) {
+    let name = name.to_string_lossy();
+    if !g.literal.is_empty()
+        && let Some(m) = g.literal.get(&name.to_lowercase())
+    {
         return m;
     }
     let mut best: Option<(u32, usize, &'static str)> = None;
+    let mut key = String::new();
     for (i, _) in name.match_indices('.') {
-        if let Some(&hit) = g.suffix.get(&name[i + 1..])
+        key.clear();
+        key.extend(name[i + 1..].chars().flat_map(char::to_lowercase));
+        if let Some(&hit) = g.suffix.get(&key)
             && best.is_none_or(|b| (hit.0, hit.1) > (b.0, b.1))
         {
             best = Some(hit);

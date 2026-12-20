@@ -101,7 +101,20 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         with(App::up);
     });
     ui.on_go(|s| {
-        with(|a| a.go(PathBuf::from(s.as_str())));
+        with(|a| a.go_typed(&s));
+    });
+    ui.on_go_place(|i| {
+        with(|a| {
+            if let Some(p) = a.places.get(i as usize).map(|p| p.path.clone()) {
+                a.go(p)
+            }
+        });
+    });
+    ui.on_resize_done(|| {
+        with(|a| {
+            let (id, v) = (a.id(), a.tab().view.clone());
+            a.engine.send(Command::SetView { tab: id, view: v });
+        });
     });
     ui.on_new_tab(|| {
         with(|a| {
@@ -123,7 +136,7 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     });
     ui.on_select(|n| {
         with(|a| {
-            a.tab_mut().selected = Some(n as usize);
+            a.tab_mut().select(n as usize);
             a.refresh();
         });
     });
@@ -214,6 +227,16 @@ impl App {
         self.engine.send(Command::OpenDir { tab: id, path });
     }
 
+    /// The path bar: unchanged text keeps the real (maybe non-UTF-8) path.
+    fn go_typed(&mut self, typed: &str) {
+        let cur = self.tab().cur.clone();
+        if typed == cur.to_string_lossy() {
+            return;
+        }
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        self.go(files_app::launch::expand_input(typed, &home, &cur));
+    }
+
     fn history(&mut self, back: bool) {
         let id = self.id();
         let t = self.tab_mut();
@@ -247,12 +270,14 @@ impl App {
         self.refresh();
     }
 
+    /// While dragging: local only (no re-sort, no write); saved on release.
     fn resize(&mut self, visible_i: usize, w: u32) {
         let mut v = self.tab().view.clone();
         if let Some(c) = v.columns.iter_mut().filter(|c| c.visible).nth(visible_i) {
             c.width = w.max(40);
         }
-        self.set_view(v);
+        self.tab_mut().set_view(v);
+        self.refresh();
     }
 
     fn scroll_to(&mut self, first: usize) {
@@ -338,10 +363,9 @@ impl App {
                 dir: self.tab().cur.clone(),
             }),
             Action::CopyPath => {
-                let ok = std::process::Command::new("wl-copy")
-                    .arg(&self.tab().cur)
-                    .spawn()
-                    .is_ok();
+                let mut c = std::process::Command::new("wl-copy");
+                c.arg(&self.tab().cur);
+                let ok = files_app::launch::spawn(c).is_ok();
                 self.status = if ok {
                     "Path copied".into()
                 } else {
@@ -365,7 +389,7 @@ impl App {
         let last = t.rows.len() - 1;
         let cur = t.selected.map_or(0, |s| s as isize + delta);
         let s = cur.clamp(0, last as isize) as usize;
-        t.selected = Some(s);
+        t.select(s);
         if s < t.first {
             t.first = s;
         }
@@ -441,20 +465,14 @@ impl App {
             self.refresh();
             return;
         }
-        if let Event::DirGone { tab, parent, .. } = &ev {
-            if let (Some(i), Some(p)) = (self.tabs.iter().position(|t| t.0 == *tab), parent.clone())
-            {
-                self.tabs[i].1.error = Some("This folder was removed or moved".into());
-                self.engine.send(Command::OpenDir { tab: *tab, path: p });
-            }
-            return;
-        }
         let tab = match &ev {
             Event::DirStarted { tab, .. }
             | Event::Batch { tab, .. }
             | Event::DirDone { tab, .. }
             | Event::DirError { tab, .. }
-            | Event::Changed { tab, .. } => *tab,
+            | Event::Changed { tab, .. }
+            | Event::DirGone { tab, .. }
+            | Event::Relisted { tab, .. } => *tab,
             _ => return,
         };
         let Some(i) = self.tabs.iter().position(|t| t.0 == tab) else {

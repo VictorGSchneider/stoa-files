@@ -78,3 +78,29 @@ fn config_roundtrip() {
     assert!(back.phosphor);
     assert_eq!(back.terminal.as_deref(), Some("foot"));
 }
+
+#[test]
+fn no_birth_time_matches_by_path_only() {
+    let t = tempfile::tempdir().unwrap();
+    let (a, b) = (t.path().join("a"), t.path().join("b"));
+    let s = store(t.path());
+    s.put_at(&a, (1, 42, 0), &icons()).unwrap();
+    assert!(
+        s.get_at(&b, (1, 42, 0)).is_none(),
+        "without birth time a reused inode is not a rename"
+    );
+    assert_eq!(s.get_at(&a, (1, 42, 0)).unwrap().mode, ViewMode::Icons);
+}
+
+#[test]
+fn apply_to_many_subfolders_is_fast() {
+    let t = tempfile::tempdir().unwrap();
+    let a = t.path().join("a");
+    for i in 0..3000 {
+        fs::create_dir_all(a.join(format!("d{i}"))).unwrap();
+    }
+    let s = store(t.path());
+    let start = std::time::Instant::now();
+    assert_eq!(s.apply_to_subfolders(&a, &icons()).unwrap(), 3000);
+    assert!(start.elapsed().as_millis() < 1500, "{:?}", start.elapsed());
+}

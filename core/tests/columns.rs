@@ -87,3 +87,11 @@ fn mime_pdf() {
 fn deep_size_placeholder() {
     assert_eq!(cell(ColumnId::DeepSize, &ent("d", Kind::Dir, 0, 0)), "—");
 }
+
+#[test]
+fn owner_names() {
+    use files_core::users::{group_name, user_name};
+    assert_eq!(user_name(0), "root");
+    assert_eq!(group_name(0), "root");
+    assert_eq!(user_name(4_000_000_000), "4000000000");
+}

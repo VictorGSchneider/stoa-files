@@ -69,3 +69,98 @@ fn extend_perf() {
     }
     assert!(t.elapsed().as_millis() < 1000, "{:?}", t.elapsed());
 }
+
+fn by_type() -> ViewConfig {
+    let mut v = ViewConfig::default();
+    v.sort.col = files_core::columns::ColumnId::Mime;
+    v
+}
+
+fn many() -> Vec<Entry> {
+    (0..100_000)
+        .map(|i| ent(&format!("file {i}.{}", ["txt", "pdf", "jpg", "md"][i % 4])))
+        .collect()
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing only means something in release")]
+fn sort_by_type_is_fast() {
+    let all = many();
+    let t = std::time::Instant::now();
+    let mut r = Rows::new(&by_type());
+    for chunk in all.chunks(500) {
+        r.extend(chunk.to_vec());
+    }
+    assert!(t.elapsed().as_millis() < 1000, "{:?}", t.elapsed());
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing only means something in release")]
+fn width_change_does_not_resort() {
+    let mut r = Rows::new(&by_type());
+    r.extend(many());
+    let t = std::time::Instant::now();
+    for w in 0..200 {
+        let mut v = by_type();
+        v.columns[0].width = 100 + w;
+        r.set_view(&v);
+    }
+    assert!(t.elapsed().as_millis() < 100, "{:?}", t.elapsed());
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing only means something in release")]
+fn small_change_is_cheap() {
+    let mut r = Rows::new(&by_type());
+    r.extend(many());
+    let t = std::time::Instant::now();
+    for i in 0..100 {
+        r.apply(vec![ent(&format!("new {i}.txt"))], &[]);
+    }
+    assert!(t.elapsed().as_millis() < 200, "{:?}", t.elapsed());
+    assert_eq!(r.len(), 100_100);
+}
+
+#[test]
+fn replace_all() {
+    let mut r = Rows::new(&ViewConfig::default());
+    r.extend(vec![ent("a"), ent("b")]);
+    r.replace(vec![ent("c")]);
+    assert_eq!(names(&r), ["c"]);
+}
+
+#[test]
+fn apply_updates_in_place() {
+    let mut r = Rows::new(&ViewConfig::default());
+    r.extend(vec![ent("a"), ent("b"), ent("c")]);
+    let mut b = ent("b");
+    b.size = 7;
+    r.apply(vec![b], &["/nonexistent-stoa/c".into()]);
+    assert_eq!(names(&r), ["a", "b"]);
+    assert_eq!(r.entry(1).unwrap().size, 7);
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing only means something in release")]
+fn switching_sort_to_type_is_fast() {
+    let mut r = Rows::new(&ViewConfig::default());
+    r.extend(many());
+    let t = std::time::Instant::now();
+    r.set_view(&by_type());
+    eprintln!("switch to type: {:?}", t.elapsed());
+    assert!(t.elapsed().as_millis() < 100, "{:?}", t.elapsed());
+}
+
+#[test]
+fn type_switch_matches_full_sort() {
+    let all: Vec<Entry> = ["b.txt", "a10.pdf", "a2.pdf", "Z.txt", "c.md", "x"]
+        .iter()
+        .map(|n| ent(n))
+        .collect();
+    let mut switched = Rows::new(&ViewConfig::default());
+    switched.extend(all.clone());
+    switched.set_view(&by_type());
+    let mut direct = Rows::new(&by_type());
+    direct.extend(all);
+    assert_eq!(names(&switched), names(&direct));
+}

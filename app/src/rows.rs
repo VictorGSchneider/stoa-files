@@ -1,22 +1,58 @@
 //! All entries of the open folder, and the order and filter the view asks
 //! for. The UI only ever receives the rows on screen (`window`), because the
 //! software renderer breaks on positions past ~32000 px.
-use files_core::columns::{ColumnId, cell, compare};
+//!
+//! Everything here runs on the UI thread, so it is incremental: a batch or a
+//! change is merged in by binary search, a width change does not re-sort, and
+//! columns whose sort key is text get that key computed once per entry.
+use files_core::columns::{ColumnId, cell, compare, natural_cmp};
 use files_core::entry::Entry;
 use files_core::view::ViewConfig;
+use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub struct Rows {
     entries: Vec<Entry>,
+    /// Text sort key per entry, for columns compared by their text.
+    keys: Vec<&'static str>,
+    /// Entries replaced or removed since the last compaction.
+    dead: Vec<bool>,
+    dead_count: usize,
+    by_path: HashMap<PathBuf, u32>,
     order: Vec<u32>,
     view: ViewConfig,
     columns: Vec<ColumnId>,
+}
+
+fn text_keyed(c: ColumnId) -> bool {
+    matches!(
+        c,
+        ColumnId::Owner | ColumnId::Group | ColumnId::Mime | ColumnId::Extension
+    )
+}
+
+/// Extensions are few: keep one copy of each for the life of the process.
+fn intern(s: String) -> &'static str {
+    use std::sync::{Mutex, OnceLock};
+    static T: OnceLock<Mutex<std::collections::HashSet<&'static str>>> = OnceLock::new();
+    let mut t = T.get_or_init(Default::default).lock().expect("intern");
+    if let Some(&k) = t.get(s.as_str()) {
+        return k;
+    }
+    let k: &'static str = Box::leak(s.into_boxed_str());
+    t.insert(k);
+    k
 }
 
 impl Rows {
     pub fn new(view: &ViewConfig) -> Rows {
         let mut r = Rows {
             entries: vec![],
+            keys: vec![],
+            dead: vec![],
+            dead_count: 0,
+            by_path: HashMap::new(),
             order: vec![],
             view: view.clone(),
             columns: vec![],
@@ -25,33 +61,77 @@ impl Rows {
         r
     }
 
-    fn shown(&self, e: &Entry) -> bool {
-        self.view.show_hidden || !e.hidden
+    fn shown(&self, i: u32) -> bool {
+        !self.dead[i as usize] && (self.view.show_hidden || !self.entries[i as usize].hidden)
     }
 
-    fn resort(&mut self) {
-        let (entries, spec) = (&self.entries, &self.view.sort);
-        // Already-sorted runs make this close to linear when a batch is appended.
-        self.order
-            .sort_by(|&a, &b| compare(spec, &entries[a as usize], &entries[b as usize]));
+    fn cmp(&self, a: u32, b: u32) -> Ordering {
+        let (ea, eb) = (&self.entries[a as usize], &self.entries[b as usize]);
+        let spec = &self.view.sort;
+        if !text_keyed(spec.col) {
+            return compare(spec, ea, eb);
+        }
+        if spec.dirs_first && ea.is_dir() != eb.is_dir() {
+            return if ea.is_dir() {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+        let o = self.keys[a as usize]
+            .cmp(self.keys[b as usize])
+            .then_with(|| natural_cmp(&ea.name.to_string_lossy(), &eb.name.to_string_lossy()));
+        if spec.desc { o.reverse() } else { o }
     }
 
-    /// Sorts only the batch, then merges it in: b·log n comparisons instead of
-    /// re-sorting n entries for every batch of a large folder.
-    pub fn extend(&mut self, batch: Vec<Entry>) {
-        let start = self.entries.len() as u32;
-        self.entries.extend(batch);
-        let (entries, spec) = (&self.entries, &self.view.sort);
-        let cmp = |a: u32, b: u32| compare(spec, &entries[a as usize], &entries[b as usize]);
-        let mut new: Vec<u32> = (start..entries.len() as u32)
-            .filter(|&i| self.view.show_hidden || !entries[i as usize].hidden)
-            .collect();
-        new.sort_by(|&a, &b| cmp(a, b));
+    fn key_cmp(&self, a: u32, b: u32) -> Ordering {
+        let (ea, eb) = (&self.entries[a as usize], &self.entries[b as usize]);
+        if self.view.sort.dirs_first && ea.is_dir() != eb.is_dir() {
+            return if ea.is_dir() {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+        self.keys[a as usize].cmp(self.keys[b as usize])
+    }
+
+    fn key_of(&self, e: &Entry) -> &'static str {
+        use files_core::users::{group_key, user_key};
+        match self.view.sort.col {
+            ColumnId::Mime if e.is_dir() => "inode/directory",
+            ColumnId::Mime => files_core::mime::mime_of(&e.name),
+            ColumnId::Owner => user_key(e.uid).unwrap_or(""),
+            ColumnId::Group => group_key(e.gid).unwrap_or(""),
+            ColumnId::Extension => intern(cell(ColumnId::Extension, e)),
+            _ => "",
+        }
+    }
+
+    fn rekey(&mut self) {
+        self.keys = self.entries.iter().map(|e| self.key_of(e)).collect();
+    }
+
+    fn push(&mut self, e: Entry) -> u32 {
+        let i = self.entries.len() as u32;
+        if let Some(old) = self.by_path.insert(e.path.clone(), i) {
+            self.dead[old as usize] = true;
+            self.dead_count += 1;
+        }
+        self.keys.push(self.key_of(&e));
+        self.entries.push(e);
+        self.dead.push(false);
+        i
+    }
+
+    fn merge_in(&mut self, mut new: Vec<u32>) {
+        new.retain(|&i| self.shown(i));
+        new.sort_unstable_by(|&a, &b| self.cmp(a, b));
         let old = std::mem::take(&mut self.order);
         let mut merged = Vec::with_capacity(old.len() + new.len());
         let mut rest = &old[..];
         for n in new {
-            let at = rest.partition_point(|&o| cmp(o, n) != std::cmp::Ordering::Greater);
+            let at = rest.partition_point(|&o| self.cmp(o, n) != Ordering::Greater);
             merged.extend_from_slice(&rest[..at]);
             merged.push(n);
             rest = &rest[at..];
@@ -60,29 +140,73 @@ impl Rows {
         self.order = merged;
     }
 
+    pub fn extend(&mut self, batch: Vec<Entry>) {
+        let new: Vec<u32> = batch.into_iter().map(|e| self.push(e)).collect();
+        self.order.retain(|&i| !self.dead[i as usize]);
+        self.merge_in(new);
+    }
+
+    /// The whole folder again (after the watcher lost events).
+    pub fn replace(&mut self, entries: Vec<Entry>) {
+        let view = self.view.clone();
+        *self = Rows::new(&view);
+        self.extend(entries);
+    }
+
     pub fn apply(&mut self, upsert: Vec<Entry>, removed: &[PathBuf]) {
-        let gone: std::collections::HashSet<&Path> = removed
-            .iter()
-            .map(PathBuf::as_path)
-            .chain(upsert.iter().map(|e| e.path.as_path()))
-            .collect();
-        let mut kept: Vec<Entry> = std::mem::take(&mut self.entries)
+        let mut touched = false;
+        for p in removed {
+            if let Some(i) = self.by_path.remove(p) {
+                self.dead[i as usize] = true;
+                self.dead_count += 1;
+                touched = true;
+            }
+        }
+        let had_dead = self.dead_count;
+        let new: Vec<u32> = upsert.into_iter().map(|e| self.push(e)).collect();
+        if touched || self.dead_count != had_dead {
+            self.order.retain(|&i| !self.dead[i as usize]);
+        }
+        self.merge_in(new);
+        if self.dead_count > 1000 && self.dead_count * 2 > self.entries.len() {
+            self.compact();
+        }
+    }
+
+    fn compact(&mut self) {
+        let entries: Vec<Entry> = std::mem::take(&mut self.entries)
             .into_iter()
-            .filter(|e| !gone.contains(e.path.as_path()))
+            .zip(std::mem::take(&mut self.dead))
+            .filter(|(_, d)| !d)
+            .map(|(e, _)| e)
             .collect();
-        kept.extend(upsert);
-        self.entries = kept;
-        self.refilter();
+        let view = self.view.clone();
+        *self = Rows::new(&view);
+        self.extend(entries);
     }
 
     fn refilter(&mut self) {
-        self.order = (0..self.entries.len() as u32)
-            .filter(|&i| self.shown(&self.entries[i as usize]))
+        let order: Vec<u32> = (0..self.entries.len() as u32)
+            .filter(|&i| self.shown(i))
             .collect();
-        self.resort();
+        self.order = order;
+        let mut order = std::mem::take(&mut self.order);
+        order.sort_unstable_by(|&a, &b| self.cmp(a, b));
+        self.order = order;
     }
 
+    /// Re-sorts only when the order or the filter changed, not for widths.
     pub fn set_view(&mut self, view: &ViewConfig) {
+        let old = &self.view.sort;
+        let by_name_before = old.col == ColumnId::Name
+            && !old.desc
+            && old.dirs_first == view.sort.dirs_first
+            && !self.order.is_empty();
+        let same_filter = self.view.show_hidden == view.show_hidden;
+        let resort = self.view.sort != view.sort
+            || self.view.show_hidden != view.show_hidden
+            || self.order.is_empty();
+        let rekey = self.view.sort.col != view.sort.col || self.keys.len() != self.entries.len();
         self.view = view.clone();
         self.columns = view
             .columns
@@ -90,7 +214,18 @@ impl Rows {
             .filter(|c| c.visible)
             .map(|c| c.id)
             .collect();
-        self.refilter();
+        if rekey {
+            self.rekey();
+        }
+        if resort && by_name_before && text_keyed(view.sort.col) && !view.sort.desc && same_filter {
+            // Already in name order: a stable sort on the key alone keeps
+            // names ordered within each key, without comparing names.
+            let mut order = std::mem::take(&mut self.order);
+            order.sort_by(|&a, &b| self.key_cmp(a, b));
+            self.order = order;
+        } else if resort {
+            self.refilter();
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -121,8 +256,16 @@ impl Rows {
     }
 
     pub fn index_of(&self, path: &Path) -> Option<usize> {
-        self.order
+        let &i = self.by_path.get(path)?;
+        if !self.shown(i) {
+            return None;
+        }
+        let at = self
+            .order
+            .partition_point(|&o| self.cmp(o, i) == Ordering::Less);
+        self.order[at..]
             .iter()
-            .position(|&j| self.entries[j as usize].path == path)
+            .position(|&o| o == i)
+            .map(|k| at + k)
     }
 }

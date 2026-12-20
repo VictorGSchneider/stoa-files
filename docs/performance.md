@@ -1,11 +1,13 @@
 # Performance
 
-Measured 2026-12-20 on the development machine (Ryzen 7 7735HS, NVMe), release build, headless software renderer.
+Measured 2026-12-20 (after the review fixes) on the development machine (Ryzen 7 7735HS, NVMe), release build, headless software renderer.
 
 | Folder | First list | Whole folder | RSS | CPU ticks in 5 s idle |
 |---|---|---|---|---|
-| 1,000 items | 228 ms | 235 ms | 20.7 MB | 0 |
-| 100,000 items | 70 ms | 230 ms | 46.1 MB | 0 |
+| 1,000 items | 192 ms | 200 ms | 21.4 MB | 0 |
+| 100,000 items | 74 ms | 220 ms | 56.7 MB | 0 |
+
+In a 100,000-item folder (release, `app/tests/rows.rs`): switching the sort to Type < 100 ms, 200 column-width changes < 100 ms, 100 single-file changes < 200 ms.
 
 Release binary: 17 MB (`scripts/size-check.sh`).
 

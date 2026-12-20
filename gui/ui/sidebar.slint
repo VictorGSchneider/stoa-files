@@ -4,17 +4,17 @@ export struct PlaceItem { name: string, path: string, icon: string, current: boo
 
 export component Sidebar inherits Rectangle {
     in property <[PlaceItem]> places;
-    callback go(string);
+    callback go(int);
     width: 190px; background: Theme.bg-dark;
     VerticalLayout {
         padding: 6px; spacing: 1px; alignment: start;
-        for p in places: Rectangle {
+        for p[i] in places: Rectangle {
             height: 26px; border-radius: 4px;
             background: p.current ? Theme.bg-light : (t.has-hover ? Theme.bg : transparent);
             Text { x: 8px; width: 18px; text: p.icon; color: Theme.accent; vertical-alignment: center; }
             Text { x: 30px; width: parent.width - 36px; text: p.name; overflow: elide; vertical-alignment: center;
                    color: p.current ? Theme.accent : Theme.fg; }
-            t := TouchArea { clicked => { go(p.path); } }
+            t := TouchArea { clicked => { go(i); } }
         }
     }
 }

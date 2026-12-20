@@ -55,8 +55,15 @@ pub enum Event {
     },
     DirGone {
         tab: TabId,
+        generation: u64,
         path: PathBuf,
         parent: Option<PathBuf>,
+    },
+    /// The watcher lost events (queue overflow): the whole folder, read again.
+    Relisted {
+        tab: TabId,
+        generation: u64,
+        entries: Vec<Entry>,
     },
     Notice(String),
 }
@@ -98,19 +105,58 @@ impl Engine {
     }
 }
 
+enum Write {
+    View(PathBuf, ViewConfig),
+    Apply(PathBuf, Config),
+}
+
+/// The only thread that writes the view store, so writes keep their order;
+/// a long "apply to subfolders" delays other writes, never navigation.
+fn writer(db: PathBuf, rx: Receiver<Write>, out: Sender<Event>) {
+    let Ok(store) = ViewStore::open(&db) else {
+        return;
+    };
+    for w in rx {
+        let msg = match w {
+            Write::View(dir, v) => store
+                .put(&dir, &v)
+                .err()
+                .map(|e| format!("View not saved: {e}")),
+            Write::Apply(dir, cfg) => {
+                let v = store.resolve(&dir, &cfg);
+                Some(match store.apply_to_subfolders(&dir, &v) {
+                    Ok(n) => format!("View applied to {n} folders"),
+                    Err(e) => format!("Could not apply the view: {e}"),
+                })
+            }
+        };
+        if let Some(m) = msg {
+            let _ = out.send(Event::Notice(m));
+        }
+    }
+}
+
+/// Nothing here touches the disk: a hung mount must not stall other tabs.
 fn run(store: ViewStore, cfg: Config, rx: Receiver<Command>, out: Sender<Event>) {
+    let db = store.path().to_path_buf();
+    drop(store);
+    let (wtx, wrx) = channel::<Write>();
+    {
+        let (db, out) = (db.clone(), out.clone());
+        std::thread::spawn(move || writer(db, wrx, out));
+    }
     let mut tabs: HashMap<TabId, Tab> = HashMap::new();
     let mut next_gen = 0u64;
     for cmd in rx {
         match cmd {
             Command::OpenDir { tab, path } => {
                 next_gen += 1;
-                open(&store, &cfg, &mut tabs, &out, tab, path, next_gen);
+                open(&db, &cfg, &mut tabs, &out, tab, path, next_gen);
             }
             Command::Refresh { tab } => {
                 if let Some(p) = tabs.get(&tab).map(|t| t.path.clone()) {
                     next_gen += 1;
-                    open(&store, &cfg, &mut tabs, &out, tab, p, next_gen);
+                    open(&db, &cfg, &mut tabs, &out, tab, p, next_gen);
                 }
             }
             Command::CloseTab { tab } => {
@@ -120,20 +166,13 @@ fn run(store: ViewStore, cfg: Config, rx: Receiver<Command>, out: Sender<Event>)
                 }
             }
             Command::SetView { tab, view } => {
-                if let Some(t) = tabs.get(&tab)
-                    && let Err(e) = store.put(&t.path, &view)
-                {
-                    let _ = out.send(Event::Notice(format!("View not saved: {e}")));
+                if let Some(t) = tabs.get(&tab) {
+                    let _ = wtx.send(Write::View(t.path.clone(), view));
                 }
             }
             Command::ApplyToSubfolders { tab } => {
                 if let Some(t) = tabs.get(&tab) {
-                    let v = store.resolve(&t.path, &cfg);
-                    let msg = match store.apply_to_subfolders(&t.path, &v) {
-                        Ok(n) => format!("View applied to {n} folders"),
-                        Err(e) => format!("Could not apply the view: {e}"),
-                    };
-                    let _ = out.send(Event::Notice(msg));
+                    let _ = wtx.send(Write::Apply(t.path.clone(), cfg.clone()));
                 }
             }
             Command::Open { path } => {
@@ -151,7 +190,7 @@ fn run(store: ViewStore, cfg: Config, rx: Receiver<Command>, out: Sender<Event>)
 }
 
 fn open(
-    store: &ViewStore,
+    db: &std::path::Path,
     cfg: &Config,
     tabs: &mut HashMap<TabId, Tab>,
     out: &Sender<Event>,
@@ -175,16 +214,22 @@ fn open(
             stop: stop.clone(),
         },
     );
-    let view = store.resolve(&path, cfg);
-    let _ = out.send(Event::DirStarted {
-        tab,
-        generation,
-        path: path.clone(),
-        view,
-    });
+    let (db, cfg) = (db.to_path_buf(), cfg.clone());
     let out = out.clone();
     std::thread::spawn(move || {
         let current = || live.load(Ordering::SeqCst) == generation;
+        let view = ViewStore::open(&db)
+            .map(|s| s.resolve(&path, &cfg))
+            .unwrap_or_else(|_| cfg.default_view.clone());
+        if !current() {
+            return;
+        }
+        let _ = out.send(Event::DirStarted {
+            tab,
+            generation,
+            path: path.clone(),
+            view,
+        });
         let watcher = start_watch(&path, generation, &live, &stop);
         let result = read_dir(&path, BATCH, |entries| {
             current()
@@ -257,6 +302,7 @@ fn watch(
     loop {
         let mut names: HashMap<PathBuf, bool> = HashMap::new(); // path -> still exists?
         let mut gone = false;
+        let mut overflow = false;
         let Ok(events) = ino.read_events_blocking(&mut buf) else {
             return;
         };
@@ -267,6 +313,9 @@ fn watch(
                     .intersects(EventMask::DELETE_SELF | EventMask::MOVE_SELF)
                 {
                     gone = true;
+                }
+                if ev.mask.contains(EventMask::Q_OVERFLOW) {
+                    overflow = true;
                 }
                 if let Some(n) = ev.name {
                     names.insert(
@@ -288,10 +337,29 @@ fn watch(
         if gone {
             let _ = out.send(Event::DirGone {
                 tab,
+                generation,
                 path: path.clone(),
                 parent: path.parent().map(PathBuf::from),
             });
             return;
+        }
+        if overflow {
+            let mut entries = vec![];
+            let _ = read_dir(&path, BATCH, |b| {
+                entries.extend(b);
+                true
+            });
+            if out
+                .send(Event::Relisted {
+                    tab,
+                    generation,
+                    entries,
+                })
+                .is_err()
+            {
+                return;
+            }
+            continue;
         }
         let (mut upsert, mut removed) = (vec![], vec![]);
         for (p, _) in names {

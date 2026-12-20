@@ -14,6 +14,8 @@ pub struct TabState {
     /// First row on screen.
     pub first: usize,
     pub selected: Option<usize>,
+    /// What is selected, by path: indexes move when the folder changes.
+    pub selected_path: Option<PathBuf>,
     pub error: Option<String>,
 }
 
@@ -29,6 +31,7 @@ impl TabState {
             view,
             first: 0,
             selected: None,
+            selected_path: None,
             error: None,
         }
     }
@@ -53,6 +56,22 @@ impl TabState {
         Some(to)
     }
 
+    pub fn select(&mut self, i: usize) {
+        self.selected = Some(i);
+        self.selected_path = self.rows.entry(i).map(|e| e.path.clone());
+    }
+
+    pub fn selected_entry(&self) -> Option<&files_core::entry::Entry> {
+        self.selected.and_then(|i| self.rows.entry(i))
+    }
+
+    fn reselect(&mut self) {
+        self.selected = self
+            .selected_path
+            .as_deref()
+            .and_then(|p| self.rows.index_of(p));
+    }
+
     /// The view after a click on visible column `i`: same column flips the direction.
     pub fn sort_by_visible_column(&self, i: usize) -> ViewConfig {
         let mut v = self.view.clone();
@@ -71,6 +90,7 @@ impl TabState {
     pub fn set_view(&mut self, v: ViewConfig) {
         self.rows.set_view(&v);
         self.view = v;
+        self.reselect();
     }
 
     /// Applies an engine event; false when it was stale or changed nothing on screen.
@@ -81,13 +101,14 @@ impl TabState {
                 path,
                 view,
                 ..
-            } => {
+            } if generation > self.generation => {
                 self.generation = generation;
                 self.cur = path;
                 self.rows = Rows::new(&view);
                 self.view = view;
                 self.first = 0;
                 self.selected = None;
+                self.selected_path = None;
                 self.error = None;
                 true
             }
@@ -97,6 +118,7 @@ impl TabState {
                 ..
             } if generation == self.generation => {
                 self.rows.extend(entries);
+                self.reselect();
                 true
             }
             Event::Changed {
@@ -106,6 +128,16 @@ impl TabState {
                 ..
             } if generation == self.generation => {
                 self.rows.apply(upsert, &removed);
+                self.reselect();
+                true
+            }
+            Event::Relisted {
+                generation,
+                entries,
+                ..
+            } if generation == self.generation => {
+                self.rows.replace(entries);
+                self.reselect();
                 true
             }
             Event::DirError {
@@ -114,6 +146,10 @@ impl TabState {
                 ..
             } if generation == self.generation => {
                 self.error = Some(message);
+                true
+            }
+            Event::DirGone { generation, .. } if generation == self.generation => {
+                self.error = Some("This folder was removed or moved. Press ↑ to go up.".into());
                 true
             }
             Event::DirDone { generation, .. } => generation == self.generation,

@@ -64,6 +64,7 @@ impl Default for ViewConfig {
 
 pub struct ViewStore {
     db: Connection,
+    path: std::path::PathBuf,
 }
 
 fn identity(dir: &Path) -> Option<(i64, i64, i64)> {
@@ -77,7 +78,13 @@ fn identity(dir: &Path) -> Option<(i64, i64, i64)> {
 }
 
 impl ViewStore {
+    /// The database file, to open more connections from other threads.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn open(db: &Path) -> rusqlite::Result<ViewStore> {
+        let path = db.to_path_buf();
         if let Some(p) = db.parent() {
             let _ = std::fs::create_dir_all(p);
         }
@@ -85,11 +92,17 @@ impl ViewStore {
         db.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS views (path BLOB PRIMARY KEY, dev INTEGER, ino INTEGER, birth INTEGER, json TEXT);
             CREATE INDEX IF NOT EXISTS views_id ON views(dev, ino, birth);")?;
-        Ok(ViewStore { db })
+        Ok(ViewStore { db, path })
     }
 
     pub fn get(&self, dir: &Path) -> Option<ViewConfig> {
-        let id = identity(dir)?;
+        self.get_at(dir, identity(dir)?)
+    }
+
+    /// `get` with the folder's (dev, ino, birth) already known. Birth 0 means
+    /// the filesystem has no birth time: then only the path can match, since
+    /// a reused inode would look exactly like a rename.
+    pub fn get_at(&self, dir: &Path, id: (i64, i64, i64)) -> Option<ViewConfig> {
         let key = dir.as_os_str().as_bytes();
         let by_path: Option<(i64, i64, i64, String)> = self
             .db
@@ -108,7 +121,10 @@ impl ViewStore {
                 .db
                 .execute("DELETE FROM views WHERE path = ?1", params![key]);
         }
-        let moved: Option<String> = self
+        if id.2 == 0 {
+            return None;
+        }
+        let json: String = self
             .db
             .query_row(
                 "SELECT json FROM views WHERE dev = ?1 AND ino = ?2 AND birth = ?3",
@@ -116,8 +132,7 @@ impl ViewStore {
                 |r| r.get(0),
             )
             .optional()
-            .ok()?;
-        let json = moved?;
+            .ok()??;
         let _ = self.db.execute(
             "UPDATE views SET path = ?1 WHERE dev = ?2 AND ino = ?3 AND birth = ?4",
             params![key, id.0, id.1, id.2],
@@ -126,14 +141,20 @@ impl ViewStore {
     }
 
     pub fn put(&self, dir: &Path, v: &ViewConfig) -> rusqlite::Result<()> {
-        let Some(id) = identity(dir) else {
-            return Ok(());
-        };
+        match identity(dir) {
+            Some(id) => self.put_at(dir, id, v),
+            None => Ok(()),
+        }
+    }
+
+    pub fn put_at(&self, dir: &Path, id: (i64, i64, i64), v: &ViewConfig) -> rusqlite::Result<()> {
         let json = serde_json::to_string(v).expect("view serializes");
-        self.db.execute(
-            "DELETE FROM views WHERE dev = ?1 AND ino = ?2 AND birth = ?3",
-            params![id.0, id.1, id.2],
-        )?;
+        if id.2 != 0 {
+            self.db.execute(
+                "DELETE FROM views WHERE dev = ?1 AND ino = ?2 AND birth = ?3",
+                params![id.0, id.1, id.2],
+            )?;
+        }
         self.db.execute(
             "INSERT OR REPLACE INTO views VALUES (?1, ?2, ?3, ?4, ?5)",
             params![dir.as_os_str().as_bytes(), id.0, id.1, id.2, json],
@@ -147,6 +168,14 @@ impl ViewStore {
 
     /// A one-time copy into every folder below `dir` that exists now; links are not followed.
     pub fn apply_to_subfolders(&self, dir: &Path, v: &ViewConfig) -> rusqlite::Result<usize> {
+        self.db.execute_batch("BEGIN")?;
+        let r = self.apply_inner(dir, v);
+        self.db
+            .execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+        r
+    }
+
+    fn apply_inner(&self, dir: &Path, v: &ViewConfig) -> rusqlite::Result<usize> {
         let mut n = 0;
         let mut stack = vec![dir.to_path_buf()];
         while let Some(d) = stack.pop() {

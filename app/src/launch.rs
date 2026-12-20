@@ -41,12 +41,39 @@ pub fn terminal_command(cfg: &Config, which: impl Fn(&str) -> bool) -> Option<Ve
         .map(|t| vec![t.to_string()])
 }
 
-fn spawn(mut c: Command) -> std::io::Result<()> {
-    c.stdin(Stdio::null())
+/// Starts `c` detached and reaps it on a thread, so it never lingers as a zombie.
+pub fn spawn(mut c: Command) -> std::io::Result<()> {
+    let mut child = c
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
-        .map(|_| ())
+        .spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// What the user typed in the path bar: `~` is home, relative is from `cur`.
+pub fn expand_input(input: &str, home: &Path, cur: &Path) -> std::path::PathBuf {
+    let raw = if input == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = input.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        cur.join(input)
+    };
+    let mut out = std::path::PathBuf::new();
+    for c in raw.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 pub fn open_terminal(cfg: &Config, dir: &Path) -> Result<(), String> {

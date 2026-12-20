@@ -156,3 +156,76 @@ fn many_navigations_keep_watching() {
     std::fs::write(last.join("new"), b"x").unwrap();
     until(&rx, |e| matches!(e, Event::Changed { .. }));
 }
+
+#[test]
+fn dir_gone_carries_generation() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("d");
+    std::fs::create_dir(&d).unwrap();
+    let (e, rx) = start(t.path());
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: d.clone(),
+    });
+    until(&rx, |e| matches!(e, Event::DirDone { .. }));
+    std::fs::remove_dir(&d).unwrap();
+    let ev = until(&rx, |e| matches!(e, Event::DirGone { .. }));
+    assert!(matches!(
+        ev.last(),
+        Some(Event::DirGone { generation: 1, .. })
+    ));
+}
+
+#[test]
+fn apply_does_not_block_navigation() {
+    let t = tempfile::tempdir().unwrap();
+    let big = t.path().join("big");
+    for i in 0..4000 {
+        std::fs::create_dir_all(big.join(format!("d{i}/x"))).unwrap();
+    }
+    let (e, rx) = start(t.path());
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: big.clone(),
+    });
+    until(&rx, |e| matches!(e, Event::DirDone { .. }));
+    e.send(Command::ApplyToSubfolders { tab: 1 });
+    let started = std::time::Instant::now();
+    e.send(Command::OpenDir {
+        tab: 2,
+        path: t.path().into(),
+    });
+    until(&rx, |e| matches!(e, Event::DirStarted { tab: 2, .. }));
+    assert!(
+        started.elapsed().as_millis() < 100,
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn expand_path_input() {
+    use files_app::launch::expand_input;
+    let home = std::path::Path::new("/home/u");
+    let cur = std::path::Path::new("/srv/x");
+    assert_eq!(
+        expand_input("~/Docs", home, cur),
+        std::path::PathBuf::from("/home/u/Docs")
+    );
+    assert_eq!(
+        expand_input("~", home, cur),
+        std::path::PathBuf::from("/home/u")
+    );
+    assert_eq!(
+        expand_input("sub", home, cur),
+        std::path::PathBuf::from("/srv/x/sub")
+    );
+    assert_eq!(
+        expand_input("..", home, cur),
+        std::path::PathBuf::from("/srv")
+    );
+    assert_eq!(
+        expand_input("/abs", home, cur),
+        std::path::PathBuf::from("/abs")
+    );
+}

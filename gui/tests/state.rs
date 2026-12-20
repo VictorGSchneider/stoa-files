@@ -92,3 +92,94 @@ fn column_choices_toggle_and_move() {
         }
     );
 }
+
+fn started(t: &mut TabState, generation: u64) {
+    t.apply(Event::DirStarted {
+        tab: 1,
+        generation,
+        path: p("/nonexistent-stoa"),
+        view: ViewConfig::default(),
+    });
+}
+fn e(name: &str) -> Entry {
+    let mut x = Entry::from_path(&Path::new("/nonexistent-stoa").join(name));
+    x.error = None;
+    x.kind = files_core::entry::Kind::File;
+    x
+}
+
+#[test]
+fn dir_gone_keeps_error() {
+    let mut t = TabState::new(p("/nonexistent-stoa"));
+    started(&mut t, 3);
+    assert!(t.apply(Event::DirGone {
+        tab: 1,
+        generation: 3,
+        path: p("/nonexistent-stoa"),
+        parent: Some(p("/"))
+    }));
+    assert!(t.error.as_deref().unwrap().contains("↑"));
+    assert_eq!(
+        t.cur,
+        p("/nonexistent-stoa"),
+        "stays until the user goes up"
+    );
+    assert!(
+        !t.apply(Event::DirGone {
+            tab: 1,
+            generation: 2,
+            path: p("/old"),
+            parent: None
+        }),
+        "stale"
+    );
+}
+
+#[test]
+fn selection_follows_path() {
+    let mut t = TabState::new(p("/nonexistent-stoa"));
+    started(&mut t, 1);
+    t.apply(Event::Batch {
+        tab: 1,
+        generation: 1,
+        entries: vec![e("b"), e("c")],
+    });
+    t.select(0);
+    t.apply(Event::Changed {
+        tab: 1,
+        generation: 1,
+        upsert: vec![e("a")],
+        removed: vec![],
+    });
+    assert_eq!(t.selected_entry().unwrap().display_name(), "b");
+}
+
+#[test]
+fn older_dir_started_ignored() {
+    let mut t = TabState::new(p("/nonexistent-stoa"));
+    started(&mut t, 5);
+    assert!(!t.apply(Event::DirStarted {
+        tab: 1,
+        generation: 4,
+        path: p("/old"),
+        view: ViewConfig::default()
+    }));
+    assert_eq!(t.generation, 5);
+}
+
+#[test]
+fn relisted_replaces_rows() {
+    let mut t = TabState::new(p("/nonexistent-stoa"));
+    started(&mut t, 1);
+    t.apply(Event::Batch {
+        tab: 1,
+        generation: 1,
+        entries: vec![e("a"), e("b")],
+    });
+    assert!(t.apply(Event::Relisted {
+        tab: 1,
+        generation: 1,
+        entries: vec![e("z")]
+    }));
+    assert_eq!(t.rows.len(), 1);
+}

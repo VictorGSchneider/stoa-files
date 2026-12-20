@@ -46,7 +46,7 @@ export component AppWindow inherits Window {
     callback go(string);
     callback new-tab(); callback close-tab(int); callback switch-tab(int);
     callback scrolled(int); callback activate(int); callback select(int);
-    callback sort(int); callback resize-column(int, length);
+    callback sort(int); callback resize-column(int, length); callback resize-done(); callback go-place(int);
     callback key(string, bool, bool, bool); // text, ctrl, alt, shift
     callback capacity-changed(int);
     callback set-mode(int);
@@ -104,13 +104,13 @@ export component AppWindow inherits Window {
             }
             HorizontalLayout {
               vertical-stretch: 1;
-              Sidebar { places: places; go(p) => { go(p); keys.focus(); } }
+              Sidebar { places: places; go(i) => { go-place(i); keys.focus(); } }
               Rectangle {
               list := FileList {
                 visible: mode == 0;
                 columns: columns; rows: rows; total: total; first: first;
                 scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n) => { select(n); keys.focus(); }
-                sort(n) => { sort(n); } resize-column(i, w) => { resize-column(i, w); }
+                sort(n) => { sort(n); } resize-column(i, w) => { resize-column(i, w); } resize-done => { resize-done(); }
               }
               grid := IconGrid {
                 visible: mode != 0; compact: mode == 2;
