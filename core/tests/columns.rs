@@ -1,0 +1,58 @@
+use files_core::columns::{cell, natural_cmp, sort, ColumnId, SortSpec};
+use files_core::entry::{Entry, Kind};
+use files_core::mime::mime_of;
+use std::ffi::OsStr;
+
+fn ent(name: &str, kind: Kind, size: u64, mode: u32) -> Entry {
+    let mut e = Entry::from_path(std::path::Path::new("/nonexistent-stoa").join(name).as_path());
+    e.error = None; e.kind = kind; e.size = size; e.mode = mode; e
+}
+
+#[test]
+fn natural_order() {
+    let mut v = vec!["a10", "a2", "A1", "b"];
+    v.sort_by(|a, b| natural_cmp(a, b));
+    assert_eq!(v, ["A1", "a2", "a10", "b"]);
+}
+
+#[test]
+fn dirs_first() {
+    let mut v = vec![ent("z", Kind::Dir, 0, 0), ent("a", Kind::File, 0, 0), ent("m", Kind::Dir, 0, 0)];
+    sort(&mut v, &SortSpec { col: ColumnId::Name, desc: true, dirs_first: true });
+    let names: Vec<_> = v.iter().map(|e| e.display_name()).collect();
+    assert_eq!(names, ["z", "m", "a"]);
+}
+
+#[test]
+fn size_cell() {
+    assert_eq!(cell(ColumnId::Size, &ent("f", Kind::File, 1536, 0)), "1.5 KiB");
+    assert_eq!(cell(ColumnId::Size, &ent("f", Kind::File, 0, 0)), "0 B");
+    assert_eq!(cell(ColumnId::Size, &ent("d", Kind::Dir, 4096, 0)), "");
+}
+
+#[test]
+fn perm_cell() {
+    assert_eq!(cell(ColumnId::Permissions, &ent("f", Kind::File, 0, 0o100754)), "rwxr-xr--");
+}
+
+#[test]
+fn date_cell() {
+    let mut e = ent("f", Kind::File, 0, 0);
+    e.mtime = 1_700_000_000;
+    let s = cell(ColumnId::Modified, &e);
+    let b = s.as_bytes();
+    assert_eq!(s.len(), 16, "{s}");
+    assert!(b[4] == b'-' && b[7] == b'-' && b[10] == b' ' && b[13] == b':', "{s}");
+    assert!(s.starts_with("2023-11-1"), "{s}");
+}
+
+#[test]
+fn mime_pdf() {
+    assert_eq!(mime_of(OsStr::new("x.PDF")), "application/pdf");
+    assert_eq!(mime_of(OsStr::new("zzqq.unknownext")), "application/octet-stream");
+}
+
+#[test]
+fn deep_size_placeholder() {
+    assert_eq!(cell(ColumnId::DeepSize, &ent("d", Kind::Dir, 0, 0)), "—");
+}
