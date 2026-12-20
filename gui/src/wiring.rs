@@ -1,7 +1,10 @@
 //! Connects the window to the Engine. Engine events are forwarded to the UI
 //! thread; the tabs live in a thread-local there, so nothing needs locking.
 use crate::state::TabState;
-use crate::{AppWindow, ColumnHeader, Row, TabInfo};
+use crate::state::{all_columns, fuzzy, move_column, toggle_column};
+use crate::{AppWindow, ColumnChoice, ColumnHeader, PlaceItem, Row, TabInfo};
+use files_core::places::{places, Place, PlaceKind};
+use files_core::view::ViewMode;
 use files_app::engine::{Command, Engine, Event, TabId};
 use files_core::columns::ColumnId;
 use files_core::config::{state_dir, Config};
@@ -12,7 +15,13 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-struct App { ui: slint::Weak<AppWindow>, engine: Rc<Engine>, tabs: Vec<(TabId, TabState)>, current: usize, next_id: TabId, capacity: usize, status: String }
+#[derive(Clone)]
+enum Action { Go(PathBuf), Tab(usize), Hidden, Mode(ViewMode), Column(usize), Apply, Terminal, CopyPath, NewTab }
+
+struct App {
+    ui: slint::Weak<AppWindow>, engine: Rc<Engine>, tabs: Vec<(TabId, TabState)>, current: usize, next_id: TabId,
+    capacity: usize, per_row: usize, status: String, places: Vec<Place>, palette: Vec<(String, Action)>,
+}
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
@@ -33,7 +42,7 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.global::<crate::Theme>().set_phosphor(cfg.phosphor);
     let store = ViewStore::open(&state_dir().join("views.db")).expect("view store");
     let (engine, events) = Engine::start(store, cfg);
-    let app = App { ui: ui.as_weak(), engine: Rc::new(engine), tabs: vec![], current: 0, next_id: 1, capacity: 30, status: String::new() };
+    let app = App { ui: ui.as_weak(), engine: Rc::new(engine), tabs: vec![], current: 0, next_id: 1, capacity: 30, per_row: 1, status: String::new(), places: places(), palette: vec![] };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || for ev in events {
         let _ = slint::invoke_from_event_loop(move || { with(|app| app.event(ev)); });
@@ -51,8 +60,17 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.on_activate(|n| { with(|a| a.activate(n as usize)); });
     ui.on_sort(|i| { with(|a| { let v = a.tab().sort_by_visible_column(i as usize); a.set_view(v) }); });
     ui.on_resize_column(|i, w| { with(|a| a.resize(i as usize, w as u32)); });
-    ui.on_capacity_changed(|n| { with(|a| { a.capacity = n.max(1) as usize; a.refresh(); }); });
+    ui.on_capacity_changed(|n| { with(|a| {
+        a.capacity = n.max(1) as usize;
+        a.per_row = a.ui.upgrade().map_or(1, |u| u.get_per_row().max(1) as usize);
+        a.refresh();
+    }); });
     ui.on_key(|text, ctrl, alt, shift| { with(|a| a.key(&text, ctrl, alt, shift)); });
+    ui.on_set_mode(|m| { with(|a| { let mut v = a.tab().view.clone(); v.mode = [ViewMode::List, ViewMode::Icons, ViewMode::Compact][m.clamp(0, 2) as usize]; a.set_view(v) }); });
+    ui.on_toggle_column(|i| { with(|a| { let v = toggle_column(&a.tab().view, i as usize); a.set_view(v) }); });
+    ui.on_move_column(|i, d| { with(|a| { let v = move_column(&a.tab().view, i as usize, d); a.set_view(v) }); });
+    ui.on_palette_query(|q| { with(|a| a.palette_query(&q)); });
+    ui.on_palette_run(|i| { with(|a| a.palette_run(i as usize)); });
 }
 
 impl App {
@@ -116,9 +134,54 @@ impl App {
 
     fn scroll_to(&mut self, first: usize) {
         let cap = self.capacity;
+        let per = self.per_row.max(1);
         let t = self.tab_mut();
-        t.first = first.min(t.rows.len().saturating_sub(cap));
+        let max_first = t.rows.len().saturating_sub(cap).div_ceil(per) * per;
+        t.first = (first.min(max_first) / per) * per;
         self.refresh();
+    }
+
+    fn palette_query(&mut self, q: &str) {
+        let mut all: Vec<(String, Action)> = vec![];
+        for p in &self.places { all.push((format!("Go to {}", p.name), Action::Go(p.path.clone()))); }
+        for (i, (_, t)) in self.tabs.iter().enumerate() { all.push((format!("Tab: {}", t.cur.to_string_lossy()), Action::Tab(i))); }
+        all.push(("Show or hide hidden files".into(), Action::Hidden));
+        all.push(("View: list".into(), Action::Mode(ViewMode::List)));
+        all.push(("View: icons".into(), Action::Mode(ViewMode::Icons)));
+        all.push(("View: compact".into(), Action::Mode(ViewMode::Compact)));
+        for (i, c) in all_columns(&self.tab().view).iter().enumerate().skip(1) {
+            all.push((format!("Column: {} ({})", title(c.id), if c.visible { "hide" } else { "show" }), Action::Column(i)));
+        }
+        all.push(("Apply this view to subfolders".into(), Action::Apply));
+        all.push(("Open terminal here".into(), Action::Terminal));
+        all.push(("Copy path".into(), Action::CopyPath));
+        all.push(("New tab".into(), Action::NewTab));
+        self.palette = all.into_iter().filter(|(s, _)| fuzzy(q, s)).take(12).collect();
+        if let Some(ui) = self.ui.upgrade() {
+            let items: Vec<SharedString> = self.palette.iter().map(|(s, _)| s.as_str().into()).collect();
+            ui.set_palette_items(ModelRc::new(VecModel::from(items)));
+        }
+    }
+
+    fn palette_run(&mut self, i: usize) {
+        let Some((_, action)) = self.palette.get(i).cloned() else { return };
+        if let Some(ui) = self.ui.upgrade() { ui.invoke_close_overlays(); }
+        let id = self.id();
+        match action {
+            Action::Go(p) => self.go(p),
+            Action::Tab(i) => { self.current = i.min(self.tabs.len() - 1); self.refresh(); }
+            Action::Hidden => { let mut v = self.tab().view.clone(); v.show_hidden = !v.show_hidden; self.set_view(v); }
+            Action::Mode(m) => { let mut v = self.tab().view.clone(); v.mode = m; self.set_view(v); }
+            Action::Column(c) => { let v = toggle_column(&self.tab().view, c); self.set_view(v); }
+            Action::Apply => self.engine.send(Command::ApplyToSubfolders { tab: id }),
+            Action::Terminal => self.engine.send(Command::OpenTerminal { dir: self.tab().cur.clone() }),
+            Action::CopyPath => {
+                let ok = std::process::Command::new("wl-copy").arg(&self.tab().cur).spawn().is_ok();
+                self.status = if ok { "Path copied".into() } else { "Could not copy: wl-copy is missing".into() };
+                self.refresh();
+            }
+            Action::NewTab => { let p = self.tab().cur.clone(); self.new_tab(p); }
+        }
     }
 
     fn select_move(&mut self, delta: isize) {
@@ -131,6 +194,9 @@ impl App {
         t.selected = Some(s);
         if s < t.first { t.first = s; }
         if s >= t.first + cap { t.first = s + 1 - cap; }
+        let per = self.per_row.max(1);
+        let t = self.tab_mut();
+        t.first = (t.first / per) * per;
         self.refresh();
     }
 
@@ -140,8 +206,12 @@ impl App {
         if alt && is(Key::LeftArrow) { self.history(true); }
         else if alt && is(Key::RightArrow) { self.history(false); }
         else if (alt && is(Key::UpArrow)) || is(Key::Backspace) { self.up(); }
-        else if is(Key::UpArrow) { self.select_move(-1); }
-        else if is(Key::DownArrow) { self.select_move(1); }
+        else if is(Key::Escape) { if let Some(ui) = self.ui.upgrade() { ui.invoke_close_overlays(); } }
+        else if ctrl && text.eq_ignore_ascii_case("k") { if let Some(ui) = self.ui.upgrade() { ui.invoke_open_palette(); } }
+        else if is(Key::UpArrow) { self.select_move(-(self.per_row as isize)); }
+        else if is(Key::DownArrow) { self.select_move(self.per_row as isize); }
+        else if is(Key::LeftArrow) && self.per_row > 1 { self.select_move(-1); }
+        else if is(Key::RightArrow) && self.per_row > 1 { self.select_move(1); }
         else if is(Key::PageUp) { self.select_move(-page); }
         else if is(Key::PageDown) { self.select_move(page); }
         else if is(Key::Home) { self.select_move(isize::MIN / 2); }
@@ -196,5 +266,12 @@ impl App {
         let status = match &t.error { Some(e) => e.clone(), None if !self.status.is_empty() => self.status.clone(),
                                       None => format!("{} items", t.rows.len()) };
         ui.set_status(status.into());
+        ui.set_mode(match t.view.mode { ViewMode::List => 0, ViewMode::Icons => 1, ViewMode::Compact => 2 });
+        let icon = |k: PlaceKind| match k { PlaceKind::Home => "⌂", PlaceKind::XdgDir => "▸", PlaceKind::Bookmark => "★", PlaceKind::Mount => "⛁", PlaceKind::Trash => "♲" };
+        let places: Vec<PlaceItem> = self.places.iter().map(|p| PlaceItem { name: p.name.as_str().into(),
+            path: p.path.to_string_lossy().as_ref().into(), icon: icon(p.kind).into(), current: p.path == t.cur }).collect();
+        ui.set_places(ModelRc::new(VecModel::from(places)));
+        let choices: Vec<ColumnChoice> = all_columns(&t.view).iter().map(|c| ColumnChoice { title: title(c.id).into(), visible: c.visible }).collect();
+        ui.set_column_choices(ModelRc::new(VecModel::from(choices)));
     }
 }

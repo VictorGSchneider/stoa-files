@@ -19,6 +19,7 @@ fn main() {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", tmp.path().join("cfg"));
         std::env::set_var("XDG_STATE_HOME", tmp.path().join("state"));
+        std::env::set_var("HOME", tmp.path().join("home"));
     }
     let home = tmp.path().join("home");
     for d in ["Documents", "Music", "Pictures", "Projects"] { std::fs::create_dir_all(home.join(d)).unwrap(); }
@@ -37,7 +38,13 @@ fn main() {
     let steps: Vec<Step> = vec![
         Box::new(|ui| { ui.invoke_select(2); }),
         Box::new(move |ui| save(ui, &format!("{out}/list.png"))),
-        Box::new(|ui| ui.global::<stoa_files::Theme>().set_phosphor(true)),
+        Box::new(|ui| ui.invoke_set_mode(1)),
+        Box::new({ let o = std::env::args().nth(1).unwrap(); move |ui| save(ui, &format!("{o}/icons.png")) }),
+        Box::new(|ui| { ui.invoke_set_mode(0); ui.set_picker_open(true); }),
+        Box::new({ let o = std::env::args().nth(1).unwrap(); move |ui| save(ui, &format!("{o}/columns-picker.png")) }),
+        Box::new(|ui| { ui.invoke_close_overlays(); ui.invoke_open_palette(); ui.invoke_palette_query("go".into()); }),
+        Box::new({ let o = std::env::args().nth(1).unwrap(); move |ui| save(ui, &format!("{o}/palette.png")) }),
+        Box::new(|ui| { ui.invoke_close_overlays(); ui.global::<stoa_files::Theme>().set_phosphor(true); }),
         Box::new({ let o = std::env::args().nth(1).unwrap(); move |ui| save(ui, &format!("{o}/list-phosphor.png")) }),
         Box::new(|ui| ui.global::<stoa_files::Theme>().set_phosphor(false)),
         Box::new({ let b = big.clone(); move |ui| { ui.invoke_new_tab(); ui.invoke_go(b.to_string_lossy().as_ref().into()); } }),

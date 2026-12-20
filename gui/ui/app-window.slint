@@ -1,6 +1,9 @@
 import { Theme } from "theme.slint";
 import { FileList, ColumnHeader, Row } from "file-list.slint";
-export { Theme, ColumnHeader, Row }
+import { IconGrid } from "icon-grid.slint";
+import { Sidebar, PlaceItem } from "sidebar.slint";
+import { ColumnPicker, ColumnChoice, Palette } from "overlays.slint";
+export { Theme, ColumnHeader, Row, PlaceItem, ColumnChoice }
 
 export struct TabInfo { title: string }
 
@@ -30,7 +33,14 @@ export component AppWindow inherits Window {
     in property <int> total;
     in property <int> first;
     in property <string> status;
-    out property <int> capacity: list.capacity;
+    in property <int> mode; // 0 list, 1 icons, 2 compact
+    in property <[PlaceItem]> places;
+    in property <[ColumnChoice]> column-choices;
+    in-out property <bool> picker-open;
+    in-out property <bool> palette-open;
+    in property <[string]> palette-items;
+    out property <int> capacity: mode == 0 ? list.capacity : grid.capacity;
+    out property <int> per-row: mode == 0 ? 1 : grid.per-row;
 
     callback back(); callback forward(); callback up();
     callback go(string);
@@ -39,6 +49,11 @@ export component AppWindow inherits Window {
     callback sort(int); callback resize-column(int, length);
     callback key(string, bool, bool, bool); // text, ctrl, alt, shift
     callback capacity-changed(int);
+    callback set-mode(int);
+    callback toggle-column(int); callback move-column(int, int);
+    callback palette-query(string); callback palette-run(int);
+    public function open-palette() { palette-open = true; pal.open(); }
+    public function close-overlays() { palette-open = false; picker-open = false; keys.focus(); }
     changed capacity => { capacity-changed(capacity); }
 
     public function edit-path() { path-input.text = path; path-input.visible = true; path-input.focus(); path-input.select-all(); }
@@ -82,12 +97,27 @@ export component AppWindow inherits Window {
                         key-pressed(e) => { if (e.text == Key.Escape) { self.visible = false; keys.focus(); return accept; } reject }
                     }
                 }
+                Button { label: "☰"; enabled: mode != 0; clicked => { set-mode(0); } }
+                Button { label: "▦"; enabled: mode != 1; clicked => { set-mode(1); } }
+                Button { label: "≡"; enabled: mode != 2; clicked => { set-mode(2); } }
+                Button { label: "⚙"; clicked => { picker-open = !picker-open; } }
             }
-            list := FileList {
-                vertical-stretch: 1;
+            HorizontalLayout {
+              vertical-stretch: 1;
+              Sidebar { places: places; go(p) => { go(p); keys.focus(); } }
+              Rectangle {
+              list := FileList {
+                visible: mode == 0;
                 columns: columns; rows: rows; total: total; first: first;
                 scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n) => { select(n); keys.focus(); }
                 sort(n) => { sort(n); } resize-column(i, w) => { resize-column(i, w); }
+              }
+              grid := IconGrid {
+                visible: mode != 0; compact: mode == 2;
+                rows: rows; total: total; first: first;
+                scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n) => { select(n); keys.focus(); }
+              }
+              }
             }
             // Status
             Rectangle {
@@ -95,5 +125,16 @@ export component AppWindow inherits Window {
                 Text { x: 10px; text: status; color: Theme.fg-dim; font-size: 12px; vertical-alignment: center; }
             }
         }
+    }
+    if picker-open: ColumnPicker {
+        x: parent.width - self.width - 12px; y: 74px;
+        choices: column-choices;
+        toggle(i) => { toggle-column(i); } move(i, d) => { move-column(i, d); } close => { close-overlays(); }
+    }
+    pal := Palette {
+        visible: palette-open;
+        x: (parent.width - self.width) / 2; y: 60px;
+        items: palette-items;
+        query(q) => { palette-query(q); } run(i) => { palette-run(i); } close => { close-overlays(); }
     }
 }

@@ -69,3 +69,36 @@ impl TabState {
         }
     }
 }
+
+/// Case-insensitive subsequence match, for the palette.
+pub fn fuzzy(query: &str, text: &str) -> bool {
+    let mut t = text.chars().flat_map(char::to_lowercase);
+    query.chars().flat_map(char::to_lowercase).filter(|c| !c.is_whitespace()).all(|q| t.any(|c| c == q))
+}
+
+const ALL: [files_core::columns::ColumnId; 12] = {
+    use files_core::columns::ColumnId::*;
+    [Name, Size, Modified, Mime, Created, Accessed, Permissions, Owner, Group, Extension, DeepSize, Items]
+};
+
+/// Every column in the view's order, the ones not in the view appended hidden.
+pub fn all_columns(v: &ViewConfig) -> Vec<files_core::view::ColumnSpec> {
+    let mut out = v.columns.clone();
+    for id in ALL {
+        if !out.iter().any(|c| c.id == id) { out.push(files_core::view::ColumnSpec { id, width: 120, visible: false }); }
+    }
+    out
+}
+
+pub fn toggle_column(v: &ViewConfig, i: usize) -> ViewConfig {
+    let mut cols = all_columns(v);
+    if let Some(c) = cols.get_mut(i) && c.id != files_core::columns::ColumnId::Name { c.visible = !c.visible; }
+    ViewConfig { columns: cols, ..v.clone() }
+}
+
+pub fn move_column(v: &ViewConfig, i: usize, delta: i32) -> ViewConfig {
+    let mut cols = all_columns(v);
+    let j = i as i64 + delta as i64;
+    if i < cols.len() && j >= 0 && (j as usize) < cols.len() { cols.swap(i, j as usize); }
+    ViewConfig { columns: cols, ..v.clone() }
+}

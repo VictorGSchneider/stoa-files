@@ -1,0 +1,42 @@
+// Icons and compact views: a grid that, like the list, holds only what is on screen.
+import { Theme } from "theme.slint";
+import { Row } from "file-list.slint";
+
+export component IconGrid inherits Rectangle {
+    in property <[Row]> rows;
+    in property <int> total;
+    in property <int> first;
+    in property <bool> compact;
+    property <length> tile-w: compact ? 220px : 104px;
+    property <length> tile-h: compact ? 24px : 88px;
+    out property <int> per-row: max(1, floor((self.width - 10px) / tile-w));
+    out property <int> capacity: per-row * max(1, floor(self.height / tile-h));
+    callback scrolled(int);
+    callback activate(int);
+    callback select(int);
+    background: Theme.bg;
+    clip: true;
+    TouchArea { scroll-event(e) => { scrolled(e.delta-y < 0 ? first + per-row * 2 : first - per-row * 2); accept } }
+    for row[k] in rows: Rectangle {
+        x: tile-w * Math.mod(k, per-row) + 4px; y: tile-h * floor(k / per-row);
+        width: tile-w - 6px; height: tile-h - 4px; border-radius: 4px;
+        background: row.selected ? Theme.accent : (t.has-hover ? Theme.bg-light : transparent);
+        if !compact: Text {
+            y: 6px; height: 40px; width: parent.width; horizontal-alignment: center;
+            text: row.is-dir ? "▰" : "▤"; font-size: 34px;
+            color: row.selected ? Theme.on-accent : (row.is-dir ? Theme.folder : Theme.fg-dim);
+        }
+        Text {
+            x: compact ? 6px : 4px; y: compact ? 0px : 48px; width: parent.width - 8px; height: compact ? parent.height : 34px;
+            text: (compact && row.is-dir ? "▸ " : "") + (row.cells.length > 0 ? row.cells[0] : "");
+            horizontal-alignment: compact ? left : center; vertical-alignment: compact ? center : top;
+            wrap: compact ? no-wrap : word-wrap; overflow: elide; font-size: 13px;
+            color: row.selected ? Theme.on-accent : (row.is-dir ? Theme.folder : Theme.fg);
+        }
+        t := TouchArea {
+            clicked => { select(first + k); }
+            double-clicked => { activate(first + k); }
+            scroll-event(e) => { scrolled(e.delta-y < 0 ? first + per-row * 2 : first - per-row * 2); accept }
+        }
+    }
+}

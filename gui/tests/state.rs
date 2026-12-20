@@ -42,3 +42,29 @@ fn stale_gen_ignored() {
     assert!(t.apply(Event::Batch { tab: 1, generation: 5, entries: vec![e] }));
     assert_eq!(t.rows.len(), 1);
 }
+
+#[test]
+fn fuzzy_subsequence() {
+    use stoa_files::state::fuzzy;
+    assert!(fuzzy("shf", "Show hidden files"));
+    assert!(fuzzy("", "anything"));
+    assert!(fuzzy("DOC", "Go to Documents"));
+    assert!(!fuzzy("xyz", "Show hidden files"));
+    assert!(!fuzzy("fs", "s f")); // order matters
+}
+
+#[test]
+fn column_choices_toggle_and_move() {
+    use files_core::columns::ColumnId;
+    use stoa_files::state::{all_columns, move_column, toggle_column};
+    let v = ViewConfig::default();
+    let all = all_columns(&v);
+    assert_eq!(all.len(), 12);
+    assert_eq!(all[0].id, ColumnId::Name);
+    assert!(!all[4].visible); // first column not in the default view
+    let v2 = toggle_column(&v, 4);
+    assert!(all_columns(&v2)[4].visible);
+    let v3 = move_column(&v, 1, -1);
+    assert_eq!(v3.columns[0].id, ColumnId::Size);
+    assert_eq!(move_column(&v, 0, -1), ViewConfig { columns: all_columns(&v), ..v.clone() });
+}

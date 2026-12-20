@@ -1,0 +1,63 @@
+import { Theme } from "theme.slint";
+
+export struct ColumnChoice { title: string, visible: bool }
+
+export component ColumnPicker inherits Rectangle {
+    in property <[ColumnChoice]> choices;
+    callback toggle(int);
+    callback move(int, int);
+    callback close();
+    width: 260px; height: choices.length * 28px + 44px;
+    background: Theme.bg-light; border-radius: 6px; border-width: 1px; border-color: Theme.border;
+    TouchArea {}
+    VerticalLayout {
+        padding: 8px; spacing: 2px;
+        HorizontalLayout { height: 24px;
+            Text { text: "Columns"; color: Theme.accent; vertical-alignment: center; }
+            Text { text: "×"; horizontal-alignment: right; color: Theme.fg-dim; TouchArea { clicked => { close(); } } }
+        }
+        for c[i] in choices: HorizontalLayout {
+            height: 26px; spacing: 6px;
+            Text { width: 22px; text: c.visible ? "☑" : "☐"; color: Theme.accent; vertical-alignment: center;
+                   TouchArea { clicked => { toggle(i); } } }
+            Text { text: c.title; color: c.visible ? Theme.fg : Theme.fg-dark; vertical-alignment: center;
+                   TouchArea { clicked => { toggle(i); } } }
+            Text { width: 20px; text: "↑"; color: Theme.fg-dim; vertical-alignment: center; TouchArea { clicked => { move(i, -1); } } }
+            Text { width: 20px; text: "↓"; color: Theme.fg-dim; vertical-alignment: center; TouchArea { clicked => { move(i, 1); } } }
+        }
+    }
+}
+
+export component Palette inherits Rectangle {
+    in property <[string]> items;
+    in-out property <int> current: 0;
+    callback query(string);
+    callback run(int);
+    callback close();
+    public function open() { input.text = ""; current = 0; query(""); input.focus(); }
+    width: 520px; height: 48px + min(items.length, 12) * 26px;
+    background: Theme.bg-light; border-radius: 6px; border-width: 1px; border-color: Theme.accent;
+    TouchArea {}
+    VerticalLayout {
+        padding: 8px; spacing: 2px;
+        Rectangle { height: 30px; background: Theme.bg-dark; border-radius: 4px;
+            input := TextInput {
+                x: 8px; width: parent.width - 16px; vertical-alignment: center; color: Theme.fg; font-family: Theme.mono-font;
+                edited => { current = 0; query(self.text); }
+                accepted => { run(current); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) { close(); return accept; }
+                    if (e.text == Key.DownArrow) { current = min(current + 1, items.length - 1); return accept; }
+                    if (e.text == Key.UpArrow) { current = max(current - 1, 0); return accept; }
+                    reject
+                }
+            }
+        }
+        for it[i] in items: Rectangle {
+            height: 24px; border-radius: 3px; background: i == current ? Theme.accent : transparent;
+            Text { x: 8px; text: it; vertical-alignment: center; overflow: elide; width: parent.width - 16px;
+                   color: i == current ? Theme.on-accent : Theme.fg; }
+            TouchArea { clicked => { run(i); } }
+        }
+    }
+}
