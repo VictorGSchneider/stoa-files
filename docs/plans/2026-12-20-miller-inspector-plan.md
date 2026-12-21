@@ -2,7 +2,7 @@
 
 Asked by Vick on 2026-12-20: Miller columns first, then the right-hand panel
 with Footprint, Sift and whatever else is relevant. Phosphor is the reference
-for behaviour and look (`~/Documents/Claude/phosphor-brief.md`); its code is
+for behaviour and look (`docs/reference/phosphor-brief.md`); its code is
 not copied (no licence). Sift, Footprint and Inspect are ports of Vick's own
 Python in `~/StoaLinux`, keeping the same files.
 
