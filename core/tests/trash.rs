@@ -63,5 +63,44 @@ fn a_file_on_the_home_disk_goes_to_the_home_trash() {
     let f = t.path().join("f");
     std::fs::write(&f, b"").unwrap();
     let to = files_core::trash::trash(&f).unwrap();
-    assert_eq!(to, t.path().join("share/Trash/files/f"));
+    assert_eq!(
+        to,
+        files_core::trash::Trashed::Bin(t.path().join("share/Trash/files/f"))
+    );
+}
+
+const MOUNTINFO: &str = "\
+22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw
+90 22 0:50 / /home/u/Drive/VGS rw,nosuid,nodev,relatime shared:60 - fuse.rclone VGS: rw,user_id=1000
+91 22 0:51 / /home/u/My\\040Cloud rw shared:61 - fuse.rclone box:sub/dir rw
+";
+
+#[test]
+fn finds_the_rclone_remote_a_path_lives_on() {
+    use files_core::trash::rclone_remote;
+    let p = std::path::Path::new;
+    assert_eq!(
+        rclone_remote(MOUNTINFO, p("/home/u/Drive/VGS/a/b.pdf")).as_deref(),
+        Some("VGS")
+    );
+    assert_eq!(
+        rclone_remote(MOUNTINFO, p("/home/u/My Cloud/x")).as_deref(),
+        Some("box")
+    );
+    assert_eq!(
+        rclone_remote(MOUNTINFO, p("/home/u/Drive/VGSX/a")),
+        None,
+        "a prefix is not a parent"
+    );
+    assert_eq!(rclone_remote(MOUNTINFO, p("/home/u/doc.txt")), None);
+}
+
+#[test]
+fn a_drive_remote_trashes_unless_told_not_to() {
+    use files_core::trash::remote_has_trash;
+    let conf = "[VGS]\ntype = drive\nscope = drive\ntoken = {\"x\":1}\n\n[off]\ntype = drive\nuse_trash = false\n\n[box]\ntype = sftp\n";
+    assert!(remote_has_trash(conf, "VGS"));
+    assert!(!remote_has_trash(conf, "off"));
+    assert!(!remote_has_trash(conf, "box"));
+    assert!(!remote_has_trash(conf, "missing"));
 }

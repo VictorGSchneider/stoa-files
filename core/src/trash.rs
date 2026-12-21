@@ -5,6 +5,15 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
+/// Where a trashed item went.
+#[derive(Debug, PartialEq)]
+pub enum Trashed {
+    /// Into a desktop Trash folder; this is its new path.
+    Bin(PathBuf),
+    /// Deleted on this rclone remote, which keeps it in its own trash.
+    Remote(String),
+}
+
 /// `$XDG_DATA_HOME/Trash`, or `~/.local/share/Trash`.
 pub fn home_trash() -> PathBuf {
     match std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
@@ -18,7 +27,30 @@ pub fn home_trash() -> PathBuf {
 /// Moves `path` to the Trash of its own disk: the home Trash when it is on
 /// the same filesystem, otherwise `<top of the mount>/.Trash-<uid>`.
 /// Returns where it now lies.
-pub fn trash(path: &Path) -> std::io::Result<PathBuf> {
+///
+/// On an rclone mount the desktop Trash would be a hidden folder uploaded
+/// to the cloud, so there: a Google Drive remote deletes through the mount,
+/// which rclone sends to the Drive's own trash (its `use_trash`, on unless
+/// turned off); any other remote is refused and nothing moves.
+pub fn trash(path: &Path) -> std::io::Result<Trashed> {
+    let abs = std::path::absolute(path)?;
+    let info = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    if let Some(remote) = rclone_remote(&info, &abs) {
+        let conf = rclone_conf()
+            .and_then(|c| std::fs::read_to_string(c).ok())
+            .unwrap_or_default();
+        if !remote_has_trash(&conf, &remote) {
+            return Err(std::io::Error::other(format!(
+                "{remote}: this cloud folder has no trash stoa-files can use; nothing was moved"
+            )));
+        }
+        if std::fs::symlink_metadata(&abs)?.is_dir() {
+            std::fs::remove_dir_all(&abs)?;
+        } else {
+            std::fs::remove_file(&abs)?;
+        }
+        return Ok(Trashed::Remote(remote));
+    }
     let home = home_trash();
     let dev = std::fs::symlink_metadata(path)?.dev();
     let home_dev = home
@@ -26,7 +58,7 @@ pub fn trash(path: &Path) -> std::io::Result<PathBuf> {
         .find_map(|a| std::fs::metadata(a).ok())
         .map(|m| m.dev());
     if home_dev == Some(dev) {
-        return trash_into(path, &home);
+        return trash_into(path, &home).map(Trashed::Bin);
     }
     let abs = std::path::absolute(path)?;
     let mut top = abs.parent().unwrap_or(Path::new("/")).to_path_buf();
@@ -38,7 +70,7 @@ pub fn trash(path: &Path) -> std::io::Result<PathBuf> {
     }
     // SAFETY: getuid cannot fail.
     let uid = unsafe { libc::getuid() };
-    trash_into(path, &top.join(format!(".Trash-{uid}")))
+    trash_into(path, &top.join(format!(".Trash-{uid}"))).map(Trashed::Bin)
 }
 
 /// Moves `path` into the Trash folder `bin` (made if missing).
@@ -124,4 +156,83 @@ fn deletion_date() -> String {
             tm.tm_sec
         )
     }
+}
+
+/// The rclone remote whose mount holds `path` (deepest mount wins).
+pub fn rclone_remote(mountinfo: &str, path: &Path) -> Option<String> {
+    let mut best: Option<(usize, String)> = None;
+    for line in mountinfo.lines() {
+        let f: Vec<&str> = line.split(' ').collect();
+        let Some(dash) = f.iter().position(|x| *x == "-") else {
+            continue;
+        };
+        let (Some(point), Some(fstype), Some(source)) =
+            (f.get(4), f.get(dash + 1), f.get(dash + 2))
+        else {
+            continue;
+        };
+        let point = unescape(point);
+        if *fstype != "fuse.rclone" || !path.starts_with(&point) {
+            continue;
+        }
+        let depth = point.components().count();
+        if best.as_ref().is_none_or(|b| depth > b.0) {
+            let remote = source.split(':').next().unwrap_or_default().to_string();
+            best = Some((depth, remote));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Mount points in mountinfo write space, tab, newline and \\ as \ooo.
+fn unescape(s: &str) -> PathBuf {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\'
+            && i + 3 < b.len()
+            && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
+        {
+            out.push((b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0'));
+            i += 4;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    PathBuf::from(std::ffi::OsString::from(std::ffi::OsStr::from_bytes(&out)))
+}
+
+/// Whether deleting on `remote` lands in its own trash: a Google Drive
+/// remote, unless its section says `use_trash = false`.
+pub fn remote_has_trash(conf: &str, remote: &str) -> bool {
+    let (mut inside, mut drive, mut trash) = (false, false, true);
+    for line in conf.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            if inside {
+                break;
+            }
+            inside = name == remote;
+        } else if inside && let Some((k, v)) = line.split_once('=') {
+            match (k.trim(), v.trim()) {
+                ("type", v) => drive = v == "drive",
+                ("use_trash", v) => trash = !v.eq_ignore_ascii_case("false"),
+                _ => {}
+            }
+        }
+    }
+    drive && trash
+}
+
+/// rclone's config file: $RCLONE_CONFIG, else $XDG_CONFIG_HOME/rclone, else ~/.config/rclone.
+fn rclone_conf() -> Option<PathBuf> {
+    if let Some(c) = std::env::var_os("RCLONE_CONFIG").filter(|v| !v.is_empty()) {
+        return Some(c.into());
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("rclone/rclone.conf"))
 }

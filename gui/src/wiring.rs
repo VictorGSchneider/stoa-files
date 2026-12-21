@@ -795,7 +795,10 @@ impl App {
                 );
                 std::thread::spawn(move || {
                     let msg = match files_core::trash::trash(&p) {
-                        Ok(_) => "Moved to the Trash".to_string(),
+                        Ok(files_core::trash::Trashed::Bin(_)) => "Moved to the Trash".to_string(),
+                        Ok(files_core::trash::Trashed::Remote(r)) => {
+                            format!("Moved to the {r} trash")
+                        }
                         Err(e) => format!("Could not move it to the Trash: {e}"),
                     };
                     let _ = slint::invoke_from_event_loop(move || {
