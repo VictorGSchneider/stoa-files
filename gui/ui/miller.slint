@@ -1,0 +1,53 @@
+// Miller columns: each folder in its own column, the newest on the right.
+// Rust gives each column only its rows on screen, like the list.
+import { Theme } from "theme.slint";
+
+export struct MRow { tag: string, name: string, size: string, is-dir: bool, selected: bool }
+export struct MCol { title: string, count: string, rows: [MRow], total: int, first: int, focused: bool }
+
+export component MillerView inherits Rectangle {
+    in property <[MCol]> cols;
+    out property <int> fit: max(1, floor(self.width / 228px));
+    out property <length> col-width: self.width / fit;
+    out property <int> capacity: max(1, floor((self.height - Theme.row-height) / Theme.row-height));
+    property <int> offset: max(0, cols.length - fit);
+    callback select(int, int);
+    callback activate(int, int);
+    callback scrolled(int, int);
+    background: Theme.bg;
+    clip: true;
+
+    for col[k] in cols: Rectangle {
+        visible: k >= offset;
+        x: (k - offset) * col-width; width: col-width; height: parent.height;
+        border-width: 0;
+        Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+        // Header: folder name and how many items.
+        Rectangle {
+            y: 0; height: Theme.row-height; width: parent.width - 1px;
+            Text { x: 8px; width: parent.width - 70px; text: col.title; color: col.focused ? Theme.accent : Theme.fg-dim;
+                   font-family: Theme.ui-font; font-size: Theme.font-size; vertical-alignment: center; overflow: elide; }
+            Text { x: parent.width - 60px; width: 52px; text: col.count; color: Theme.fg-dark; horizontal-alignment: right;
+                   font-family: Theme.ui-font; font-size: Theme.font-size; vertical-alignment: center; }
+        }
+        TouchArea {
+            y: Theme.row-height; height: parent.height - Theme.row-height;
+            scroll-event(e) => { scrolled(k, e.delta-y < 0 ? col.first + 3 : col.first - 3); accept }
+        }
+        for row[r] in col.rows: Rectangle {
+            x: 4px; y: Theme.row-height * (r + 1); height: Theme.row-height; width: parent.width - 9px;
+            border-radius: 3px;
+            background: row.selected ? (col.focused ? Theme.accent : Theme.bg-light) : transparent;
+            Text { x: 6px; width: 30px; text: row.tag; font-family: Theme.mono-font; font-size: Theme.font-size - 2px;
+                   color: row.selected && col.focused ? Theme.on-accent : (row.is-dir ? Theme.folder : Theme.fg-dark); vertical-alignment: center; }
+            Text { x: 40px; width: parent.width - 40px - 64px; text: row.name; font-family: Theme.ui-font; font-size: Theme.font-size;
+                   color: row.selected && col.focused ? Theme.on-accent : Theme.fg; vertical-alignment: center; overflow: elide; }
+            Text { x: parent.width - 62px; width: 56px; text: row.size; font-family: Theme.mono-font; font-size: Theme.font-size - 2px;
+                   horizontal-alignment: right; color: row.selected && col.focused ? Theme.on-accent : Theme.fg-dim; vertical-alignment: center; }
+            TouchArea {
+                clicked => { select(k, col.first + r); }
+                double-clicked => { activate(k, col.first + r); }
+            }
+        }
+    }
+}

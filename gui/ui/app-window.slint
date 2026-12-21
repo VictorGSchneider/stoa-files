@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { FileList, ColumnHeader, Row } from "file-list.slint";
 import { IconGrid } from "icon-grid.slint";
+import { MillerView, MCol, MRow } from "miller.slint";
 import { Sidebar, PlaceItem } from "sidebar.slint";
 import { ColumnPicker, ColumnChoice, Palette } from "overlays.slint";
 export { Theme, ColumnHeader, Row, PlaceItem, ColumnChoice }
@@ -30,6 +31,8 @@ export component AppWindow inherits Window {
     in property <bool> can-forward;
     in property <[ColumnHeader]> columns;
     in property <[Row]> rows;
+    in property <[MCol]> mcols;
+    out property <length> m-col-width: miller.col-width;
     in property <int> total;
     in property <int> first;
     in property <string> status;
@@ -39,7 +42,7 @@ export component AppWindow inherits Window {
     in-out property <bool> picker-open;
     in-out property <bool> palette-open;
     in property <[string]> palette-items;
-    out property <int> capacity: mode == 0 ? list.capacity : grid.capacity;
+    out property <int> capacity: mode == 0 ? list.capacity : mode == 3 ? miller.capacity : grid.capacity;
     out property <int> per-row: mode == 0 ? 1 : grid.per-row;
 
     callback back(); callback forward(); callback up();
@@ -49,6 +52,7 @@ export component AppWindow inherits Window {
     callback sort(int); callback resize-column(int, length); callback resize-done(); callback go-place(int);
     callback key(string, bool, bool, bool); // text, ctrl, alt, shift
     callback capacity-changed(int);
+    callback m-select(int, int); callback m-activate(int, int); callback m-scrolled(int, int);
     callback set-mode(int);
     callback toggle-column(int); callback move-column(int, int);
     callback palette-query(string); callback palette-run(int);
@@ -100,6 +104,7 @@ export component AppWindow inherits Window {
                 Button { label: "☰"; enabled: mode != 0; clicked => { set-mode(0); } }
                 Button { label: "▦"; enabled: mode != 1; clicked => { set-mode(1); } }
                 Button { label: "≡"; enabled: mode != 2; clicked => { set-mode(2); } }
+                Button { label: "⫼"; enabled: mode != 3; clicked => { set-mode(3); } }
                 Button { label: "⚙"; clicked => { picker-open = !picker-open; } }
             }
             HorizontalLayout {
@@ -113,9 +118,13 @@ export component AppWindow inherits Window {
                 sort(n) => { sort(n); } resize-column(i, w) => { resize-column(i, w); } resize-done => { resize-done(); }
               }
               grid := IconGrid {
-                visible: mode != 0; compact: mode == 2;
+                visible: mode == 1 || mode == 2; compact: mode == 2;
                 rows: rows; total: total; first: first;
                 scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n) => { select(n); keys.focus(); }
+              }
+              miller := MillerView {
+                visible: mode == 3; cols: mcols;
+                select(k, i) => { m-select(k, i); keys.focus(); } activate(k, i) => { m-activate(k, i); } scrolled(k, n) => { m-scrolled(k, n); }
               }
               }
             }
