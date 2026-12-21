@@ -469,3 +469,21 @@ pub fn quick_look(path: &std::path::Path) -> (String, Vec<String>) {
         Err(e) => (e.to_string(), vec![]),
     }
 }
+
+/// A PNG or JPEG scaled to fit `max_w`×`max_h` (never enlarged), as RGBA
+/// bytes; None when it cannot be decoded. Call off the UI thread.
+pub fn preview(path: &std::path::Path, max_w: u32, max_h: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let img = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    let img = if img.width() > max_w || img.height() > max_h {
+        img.thumbnail(max_w, max_h)
+    } else {
+        img
+    };
+    let rgba = img.into_rgba8();
+    Some((rgba.width(), rgba.height(), rgba.into_raw()))
+}

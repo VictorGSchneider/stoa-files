@@ -42,3 +42,25 @@ fn quick_look_lists_a_folder_and_peeks_into_a_file() {
     assert!(sub.contains("text"), "{sub}");
     assert_eq!(lines, vec!["hello", "world"]);
 }
+
+#[test]
+fn image_preview_fits_the_box_and_keeps_the_shape() {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("wide.png");
+    image::RgbaImage::from_pixel(400, 100, image::Rgba([196, 154, 92, 255]))
+        .save(&p)
+        .unwrap();
+    let (w, h, px) = stoa_files::state::preview(&p, 200, 200).unwrap();
+    assert_eq!((w, h), (200, 50));
+    assert_eq!(px.len(), (w * h * 4) as usize);
+    assert_eq!(&px[..4], &[196, 154, 92, 255]);
+    let small = t.path().join("small.png");
+    image::RgbaImage::new(10, 10).save(&small).unwrap();
+    assert_eq!(
+        stoa_files::state::preview(&small, 200, 200).unwrap().0,
+        10,
+        "never enlarged"
+    );
+    std::fs::write(t.path().join("x.png"), b"not a png").unwrap();
+    assert!(stoa_files::state::preview(&t.path().join("x.png"), 200, 200).is_none());
+}

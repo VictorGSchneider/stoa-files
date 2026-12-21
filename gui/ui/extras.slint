@@ -75,13 +75,17 @@ export component KeysSheet inherits Rectangle {
 
 export component QuickLook inherits Rectangle {
     in property <string> title; in property <string> sub; in property <[string]> lines;
+    in property <image> picture; in property <bool> has-picture;
     callback close();
-    width: min(980px, 760px); height: min(lines.length, 22) * 18px + 64px;
+    width: 760px; height: has-picture ? picture.height * 1px + 64px : min(lines.length, 22) * 18px + 64px;
     background: Theme.bg-light; border-width: 1px; border-color: Theme.border; border-radius: 6px; clip: true;
     TouchArea { clicked => { close(); } }
     Text { x: 14px; y: 10px; text: title; color: Theme.fg; font-family: Theme.mono-font; font-size: 14px; }
     Text { x: parent.width - self.width - 14px; y: 12px; text: sub + "  ·  space or esc closes"; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 11px; }
     Rectangle { y: 38px; height: 1px; background: Theme.border; }
+    if has-picture: Image {
+        x: (parent.width - self.width) / 2; y: 50px; source: picture; width: picture.width * 1px; height: picture.height * 1px;
+    }
     for l[i] in lines: Text {
         x: 14px; y: 46px + i * 18px; width: parent.width - 28px; text: l; color: Theme.fg; font-family: Theme.mono-font; font-size: 12px; overflow: elide;
     }

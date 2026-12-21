@@ -973,10 +973,22 @@ impl App {
         ui.set_ql_title(e.display_name().into());
         ui.set_ql_sub("…".into());
         ui.set_ql_lines(ModelRc::default());
+        ui.set_ql_has_picture(false);
         ui.set_ql_open(true);
         let path = e.path.clone();
         std::thread::spawn(move || {
-            let (sub, lines) = crate::state::quick_look(&path);
+            let picture = crate::state::preview(&path, 732, 470);
+            let (sub, lines) = match &picture {
+                Some(_) => {
+                    let (w, h) = image::image_dimensions(&path).unwrap_or((0, 0));
+                    let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+                    (
+                        format!("image · {w}×{h} · {}", crate::state::short_size(size)),
+                        vec![],
+                    )
+                }
+                None => crate::state::quick_look(&path),
+            };
             let _ = slint::invoke_from_event_loop(move || {
                 with(|a| {
                     if let Some(ui) = a.ui.upgrade().filter(|u| u.get_ql_open()) {
@@ -987,6 +999,14 @@ impl App {
                                 .map(SharedString::from)
                                 .collect::<Vec<_>>(),
                         )));
+                        if let Some((w, h, px)) = picture {
+                            let buf =
+                                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                                    &px, w, h,
+                                );
+                            ui.set_ql_picture(slint::Image::from_rgba8(buf));
+                            ui.set_ql_has_picture(true);
+                        }
                     }
                 })
                 .unwrap_or(())

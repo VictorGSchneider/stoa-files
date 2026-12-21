@@ -43,6 +43,7 @@ export component AppWindow inherits Window {
     callback cmd-edited(string); callback cmd-run(string);
     in-out property <bool> keys-open;
     in-out property <bool> ql-open; in property <string> ql-title; in property <string> ql-sub; in property <[string]> ql-lines;
+    in property <image> ql-picture; in property <bool> ql-has-picture;
     public function open-cmd() { cmd-open = true; cmdline.open(); }
     in property <PanelData> panel;
     out property <length> m-col-width: miller.col-width;
@@ -195,6 +196,6 @@ export component AppWindow inherits Window {
     }
     if keys-open: KeysSheet { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; close => { close-overlays(); } }
     if ql-open: QuickLook {
-        x: (parent.width - self.width) / 2; y: 90px; title: ql-title; sub: ql-sub; lines: ql-lines; close => { close-overlays(); }
+        x: (parent.width - self.width) / 2; y: 90px; title: ql-title; sub: ql-sub; lines: ql-lines; picture: ql-picture; has-picture: ql-has-picture; close => { close-overlays(); }
     }
 }

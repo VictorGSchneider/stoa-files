@@ -762,6 +762,58 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             }),
         ),
         (
+            "a picture appears in the folder",
+            Box::new(|_, c| {
+                image::RgbaImage::from_pixel(600, 300, image::Rgba([196, 154, 92, 255]))
+                    .save(c.home.join("pic.png"))
+                    .unwrap();
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    (0..ui.get_rows().row_count()).any(|i| {
+                        ui.get_rows()
+                            .row_data(i)
+                            .unwrap()
+                            .cells
+                            .row_data(0)
+                            .unwrap()
+                            == "pic.png"
+                    }),
+                    "not listed".into(),
+                )
+            }),
+        ),
+        (
+            "space on a picture shows the picture",
+            Box::new(|ui, _| {
+                let i = (0..ui.get_rows().row_count())
+                    .find(|&i| {
+                        ui.get_rows()
+                            .row_data(i)
+                            .unwrap()
+                            .cells
+                            .row_data(0)
+                            .unwrap()
+                            == "pic.png"
+                    })
+                    .unwrap();
+                click(ui, LIST_X, row_y(i));
+                key_text(ui, " ");
+            }),
+            Box::new(|ui, _| {
+                shot(ui, "picture");
+                expect(
+                    ui.get_ql_has_picture() && ui.get_ql_sub().contains("600×300"),
+                    format!("{}", ui.get_ql_sub()),
+                )
+            }),
+        ),
+        (
+            "space closes the picture",
+            Box::new(|ui, _| key_text(ui, " ")),
+            Box::new(|ui, _| expect(!ui.get_ql_open(), "open".into())),
+        ),
+        (
             "open the big folder by typing it",
             Box::new(|ui, c| {
                 click(ui, 470.0, 49.0);
