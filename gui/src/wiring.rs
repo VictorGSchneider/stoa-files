@@ -191,6 +191,27 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     });
 }
 
+/// Updates a model in place. Replacing it would destroy and recreate every
+/// element, which loses hover, presses and double-clicks in progress.
+fn sync<T: Clone + PartialEq + 'static>(model: ModelRc<T>, set: impl FnOnce(ModelRc<T>), new: Vec<T>) {
+    use slint::Model;
+    let Some(vm) = model.as_any().downcast_ref::<VecModel<T>>() else {
+        set(ModelRc::new(VecModel::from(new)));
+        return;
+    };
+    let n = vm.row_count();
+    for (i, item) in new.iter().enumerate() {
+        if i >= n {
+            vm.push(item.clone());
+        } else if vm.row_data(i).as_ref() != Some(item) {
+            vm.set_row_data(i, item.clone());
+        }
+    }
+    for i in (new.len()..n).rev() {
+        vm.remove(i);
+    }
+}
+
 impl App {
     fn tab(&self) -> &TabState {
         &self.tabs[self.current].1
@@ -326,7 +347,7 @@ impl App {
                 .iter()
                 .map(|(s, _)| s.as_str().into())
                 .collect();
-            ui.set_palette_items(ModelRc::new(VecModel::from(items)));
+            sync(ui.get_palette_items(), |m| ui.set_palette_items(m), items);
         }
     }
 
@@ -498,7 +519,7 @@ impl App {
                     .into(),
             })
             .collect();
-        ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
+        sync(ui.get_tabs(), |m| ui.set_tabs(m), tabs);
         ui.set_current_tab(self.current as i32);
         ui.set_path(t.cur.to_string_lossy().as_ref().into());
         ui.set_can_back(!t.back.is_empty());
@@ -515,7 +536,7 @@ impl App {
                 desc: t.view.sort.desc,
             })
             .collect();
-        ui.set_columns(ModelRc::new(VecModel::from(cols)));
+        sync(ui.get_columns(), |m| ui.set_columns(m), cols);
         let rows: Vec<Row> = t
             .rows
             .window(t.first, self.capacity)
@@ -535,7 +556,7 @@ impl App {
                 }
             })
             .collect();
-        ui.set_rows(ModelRc::new(VecModel::from(rows)));
+        sync(ui.get_rows(), |m| ui.set_rows(m), rows);
         ui.set_total(t.rows.len() as i32);
         ui.set_first(t.first as i32);
         let status = match &t.error {
@@ -566,7 +587,7 @@ impl App {
                 current: p.path == t.cur,
             })
             .collect();
-        ui.set_places(ModelRc::new(VecModel::from(places)));
+        sync(ui.get_places(), |m| ui.set_places(m), places);
         let choices: Vec<ColumnChoice> = all_columns(&t.view)
             .iter()
             .map(|c| ColumnChoice {
@@ -574,6 +595,6 @@ impl App {
                 visible: c.visible,
             })
             .collect();
-        ui.set_column_choices(ModelRc::new(VecModel::from(choices)));
+        sync(ui.get_column_choices(), |m| ui.set_column_choices(m), choices);
     }
 }
