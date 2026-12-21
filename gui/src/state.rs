@@ -388,3 +388,21 @@ pub fn short_size(n: u64) -> String {
     }
     unreachable!()
 }
+
+/// "New folder", or "New folder 2" and so on when the name is taken.
+pub fn new_folder_name(dir: &std::path::Path) -> PathBuf {
+    std::iter::once("New folder".to_string())
+        .chain((2..).map(|n| format!("New folder {n}")))
+        .map(|n| dir.join(n))
+        .find(|p| std::fs::symlink_metadata(p).is_err())
+        .expect("some number is free")
+}
+
+/// The view sorted by `col` from the menu: sizes and dates biggest/newest first.
+pub fn sorted_by(v: &ViewConfig, col: files_core::columns::ColumnId) -> ViewConfig {
+    use files_core::columns::ColumnId::*;
+    let mut v = v.clone();
+    v.sort.col = col;
+    v.sort.desc = matches!(col, Size | Modified | Created | Accessed);
+    v
+}

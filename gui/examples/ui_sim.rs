@@ -62,6 +62,31 @@ fn ctrl(ui: &AppWindow, t: &str) {
     ui.window()
         .dispatch_event(WindowEvent::KeyReleased { text: c });
 }
+fn right(ui: &AppWindow, x: f32, y: f32) {
+    let p = at(x, y);
+    moved(ui, p);
+    ui.window().dispatch_event(WindowEvent::PointerPressed {
+        position: p,
+        button: PointerEventButton::Right,
+    });
+    ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position: p,
+        button: PointerEventButton::Right,
+    });
+}
+/// Saves the window to $SIM_SHOT, for a person to look at.
+fn shot(ui: &AppWindow) {
+    if let Ok(d) = std::env::var("SIM_SHOT") {
+        let img = ui.window().take_snapshot().unwrap();
+        let f = std::fs::File::create(d).unwrap();
+        let mut enc = png::Encoder::new(f, img.width(), img.height());
+        enc.set_color(png::ColorType::Rgba);
+        enc.write_header()
+            .unwrap()
+            .write_image_data(img.as_bytes())
+            .unwrap();
+    }
+}
 fn type_str(ui: &AppWindow, s: &str) {
     for ch in s.chars() {
         key_text(ui, &ch.to_string());
@@ -477,6 +502,38 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             Box::new(|ui, _| expect(ui.get_mode() == 0, format!("mode {}", ui.get_mode()))),
         ),
         (
+            "right click selects the row and opens the menu",
+            Box::new(|ui, _| {
+                let p = at(LIST_X, row_y(3));
+                moved(ui, p);
+                ui.window().dispatch_event(WindowEvent::PointerPressed {
+                    position: p,
+                    button: PointerEventButton::Right,
+                });
+                ui.window().dispatch_event(WindowEvent::PointerReleased {
+                    position: p,
+                    button: PointerEventButton::Right,
+                });
+            }),
+            Box::new(|ui, _| {
+                if let Ok(d) = std::env::var("SIM_SHOT") {
+                    let img = ui.window().take_snapshot().unwrap();
+                    let f = std::fs::File::create(d).unwrap();
+                    let mut enc = png::Encoder::new(f, img.width(), img.height());
+                    enc.set_color(png::ColorType::Rgba);
+                    enc.write_header()
+                        .unwrap()
+                        .write_image_data(img.as_bytes())
+                        .unwrap();
+                }
+                let r = ui.get_rows();
+                expect(
+                    r.row_data(3).is_some_and(|x| x.selected),
+                    "row 3 not selected".into(),
+                )
+            }),
+        ),
+        (
             "Escape clears any overlay first",
             Box::new(|ui, _| key(ui, Key::Escape)),
             Box::new(|_, _| Ok(())),
@@ -520,6 +577,49 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             "i closes the panel",
             Box::new(|ui, _| key_text(ui, "i")),
             Box::new(|ui, _| expect(!ui.get_panel_open(), "panel open".into())),
+        ),
+        (
+            "menu: New folder",
+            Box::new(|ui, _| {
+                right(ui, LIST_X, row_y(3));
+                click(ui, 400.0, 293.0);
+            }),
+            Box::new(|_, c| expect(c.home.join("New folder").is_dir(), "no folder".into())),
+        ),
+        (
+            "menu: Show dotfiles",
+            Box::new(|ui, _| {
+                right(ui, LIST_X, row_y(3));
+                click(ui, 400.0, 453.0);
+            }),
+            Box::new(|ui, _| expect(ui.get_total() == 6, format!("total {}", ui.get_total()))),
+        ),
+        (
+            "menu: Sort by opens its submenu",
+            Box::new(|ui, _| {
+                right(ui, LIST_X, row_y(3));
+                click(ui, 400.0, 421.0);
+            }),
+            Box::new(|ui, _| {
+                shot(ui);
+                Ok(())
+            }),
+        ),
+        (
+            "menu: Sort by > Size",
+            Box::new(|ui, _| click(ui, 680.0, 459.0)),
+            Box::new(|ui, _| {
+                let c = ui.get_columns();
+                expect(
+                    c.row_data(1).is_some_and(|h| h.sorted && h.desc),
+                    "Size not sorted".into(),
+                )
+            }),
+        ),
+        (
+            "keys work again after the menu",
+            Box::new(|ui, _| ctrl(ui, "h")),
+            Box::new(|ui, _| expect(ui.get_total() == 5, format!("total {}", ui.get_total()))),
         ),
         (
             "open the big folder by typing it",

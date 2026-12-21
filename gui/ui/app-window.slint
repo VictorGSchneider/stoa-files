@@ -34,6 +34,8 @@ export component AppWindow inherits Window {
     in property <[Row]> rows;
     in property <[MCol]> mcols;
     in property <bool> panel-open;
+    in property <bool> menu-sel; in property <bool> menu-hidden; in property <string> menu-sort;
+    callback menu(string);
     in property <PanelData> panel;
     out property <length> m-col-width: miller.col-width;
     in property <int> total;
@@ -114,21 +116,40 @@ export component AppWindow inherits Window {
             HorizontalLayout {
               vertical-stretch: 1;
               Sidebar { places: places; go(i) => { go-place(i); keys.focus(); } }
-              Rectangle {
+              cm := ContextMenuArea {
+              enabled: false;
+              Menu {
+                MenuItem { title: "Open"; enabled: menu-sel; activated => { menu("open"); } }
+                MenuItem { title: "Open terminal here"; activated => { menu("term"); } }
+                MenuItem { title: "Copy path"; activated => { menu("copy"); } }
+                MenuItem { title: "New folder"; activated => { menu("mkdir"); } }
+                MenuItem { title: "New tab"; activated => { menu("tab"); } }
+                MenuItem { title: "Measure sizes"; activated => { menu("measure"); } }
+                MenuItem { title: "Move to Trash"; enabled: menu-sel; activated => { menu("trash"); } }
+                Menu { title: "Sort by";
+                  MenuItem { title: (menu-sort == "name" ? "• " : "") + "Name"; activated => { menu("sort-name"); } }
+                  MenuItem { title: (menu-sort == "size" ? "• " : "") + "Size"; activated => { menu("sort-size"); } }
+                  MenuItem { title: (menu-sort == "date" ? "• " : "") + "Date"; activated => { menu("sort-date"); } }
+                  MenuItem { title: (menu-sort == "kind" ? "• " : "") + "Kind"; activated => { menu("sort-kind"); } }
+                }
+                MenuItem { title: menu-hidden ? "Hide dotfiles" : "Show dotfiles"; activated => { menu("hidden"); } }
+              }
               list := FileList {
                 visible: mode == 0;
                 columns: columns; rows: rows; total: total; first: first;
-                scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n) => { select(n); keys.focus(); }
+                scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n) => { select(n); keys.focus(); } context(x, y) => { cm.show({x: x, y: y}); }
                 sort(n) => { sort(n); } resize-column(i, w) => { resize-column(i, w); } resize-done => { resize-done(); }
               }
               grid := IconGrid {
                 visible: mode == 1 || mode == 2; compact: mode == 2;
                 rows: rows; total: total; first: first;
                 scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n) => { select(n); keys.focus(); }
+                context(x, y) => { cm.show({x: x, y: y}); }
               }
               miller := MillerView {
                 visible: mode == 3; cols: mcols;
                 select(k, i) => { m-select(k, i); keys.focus(); } activate(k, i) => { m-activate(k, i); } scrolled(k, n) => { m-scrolled(k, n); }
+                context(x, y) => { cm.show({x: x, y: y}); }
               }
               }
               if panel-open: Panel {

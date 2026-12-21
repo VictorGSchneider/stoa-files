@@ -209,6 +209,9 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.on_key(|text, ctrl, alt, shift| {
         with(|a| a.key(&text, ctrl, alt, shift));
     });
+    ui.on_menu(|s| {
+        with(|a| a.menu(&s));
+    });
     ui.on_panel_toggle(|| {
         with(|a| a.toggle_panel());
     });
@@ -700,6 +703,98 @@ impl App {
         }
     }
 
+    /// The folder on screen: the focused column in the columns view.
+    fn shown_folder(&self) -> PathBuf {
+        let t = self.tab();
+        if t.view.mode == ViewMode::Columns {
+            t.col(t.focus).cur.clone()
+        } else {
+            t.cur.clone()
+        }
+    }
+
+    fn menu(&mut self, action: &str) {
+        use files_core::columns::ColumnId;
+        let sel = {
+            let t = self.tab();
+            let c = if t.view.mode == ViewMode::Columns {
+                t.col(t.focus)
+            } else {
+                t
+            };
+            c.selected_entry().map(|e| e.path.clone())
+        };
+        match action {
+            "open" | "term" | "copy" => self.panel_action(action),
+            "mkdir" => {
+                let p = crate::state::new_folder_name(&self.shown_folder());
+                self.status = match std::fs::create_dir(&p) {
+                    Ok(()) => format!(
+                        "Made {}",
+                        p.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                    Err(e) => format!("Could not make the folder: {e}"),
+                };
+            }
+            "tab" => self.new_tab(self.shown_folder()),
+            "measure" => {
+                if !self.panel.borrow().open {
+                    self.toggle_panel();
+                }
+                self.panel_action("measure");
+            }
+            "trash" => {
+                let Some(p) = sel else { return };
+                self.status = format!(
+                    "Moving {} to the Trash…",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                );
+                std::thread::spawn(move || {
+                    let ok = std::process::Command::new("gio")
+                        .arg("trash")
+                        .arg(&p)
+                        .status()
+                        .is_ok_and(|s| s.success());
+                    let msg = if ok {
+                        "Moved to the Trash".to_string()
+                    } else {
+                        "Could not move it to the Trash (is gio installed?)".to_string()
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with(|a| {
+                            a.status = msg;
+                            a.refresh();
+                        });
+                    });
+                });
+            }
+            "hidden" => {
+                let mut v = self.tab().view.clone();
+                v.show_hidden = !v.show_hidden;
+                self.set_view(v);
+            }
+            s if s.starts_with("sort-") => {
+                let col = match s {
+                    "sort-size" => ColumnId::Size,
+                    "sort-date" => ColumnId::Modified,
+                    "sort-kind" => ColumnId::Mime,
+                    _ => ColumnId::Name,
+                };
+                let v = crate::state::sorted_by(&self.tab().view, col);
+                self.set_view(v);
+            }
+            _ => {}
+        }
+        // The menu took the keyboard; give it back once the popup has closed.
+        let w = self.ui.clone();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_close_overlays();
+            }
+        });
+        self.refresh();
+    }
+
     fn toggle_panel(&mut self) {
         let open = !self.panel.borrow().open;
         self.panel.borrow_mut().open = open;
@@ -901,6 +996,19 @@ impl App {
                 self.miller_cols(ui.get_m_col_width()),
             );
         }
+        let c = if columns_view { t.col(t.focus) } else { t };
+        ui.set_menu_sel(c.selected.is_some());
+        ui.set_menu_hidden(t.view.show_hidden);
+        ui.set_menu_sort(
+            match t.view.sort.col {
+                ColumnId::Size => "size",
+                ColumnId::Modified => "date",
+                ColumnId::Mime => "kind",
+                ColumnId::Name => "name",
+                _ => "",
+            }
+            .into(),
+        );
         let open = self.panel.borrow().open;
         ui.set_panel_open(open);
         if open {

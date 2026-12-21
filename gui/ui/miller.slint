@@ -12,6 +12,7 @@ export component MillerView inherits Rectangle {
     out property <int> capacity: max(1, floor((self.height - Theme.row-height) / Theme.row-height));
     property <int> offset: max(0, cols.length - fit);
     callback select(int, int);
+    callback context(length, length);
     callback activate(int, int);
     callback scrolled(int, int);
     background: Theme.bg;
@@ -46,6 +47,7 @@ export component MillerView inherits Rectangle {
                    horizontal-alignment: right; color: row.selected && col.focused ? Theme.on-accent : Theme.fg-dim; vertical-alignment: center; }
             TouchArea {
                 clicked => { select(k, col.first + r); }
+                pointer-event(e) => { if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { select(k, col.first + r); context(parent.x + self.x + self.mouse-x, parent.y + self.mouse-y); } }
                 double-clicked => { activate(k, col.first + r); }
             }
         }
