@@ -1,3 +1,6 @@
 pub mod state;
 pub mod wiring;
 slint::include_modules!();
+pub mod inspector;
+pub mod panel;
+pub mod panel_view;

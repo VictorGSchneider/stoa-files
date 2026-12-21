@@ -4417,6 +4417,7 @@ version = "0.1.0"
 dependencies = [
  "files-app",
  "files-core",
+ "files-sift",
  "png",
  "slint",
  "slint-build",

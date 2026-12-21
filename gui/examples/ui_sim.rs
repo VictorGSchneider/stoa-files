@@ -477,6 +477,51 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             Box::new(|ui, _| expect(ui.get_mode() == 0, format!("mode {}", ui.get_mode()))),
         ),
         (
+            "Escape clears any overlay first",
+            Box::new(|ui, _| key(ui, Key::Escape)),
+            Box::new(|_, _| Ok(())),
+        ),
+        (
+            "i opens the panel",
+            Box::new(|ui, _| key_text(ui, "i")),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_panel_open() && ui.get_panel().has_target,
+                    "panel closed".into(),
+                )
+            }),
+        ),
+        (
+            "the panel follows the cursor to a file",
+            Box::new(|ui, _| click(ui, LIST_X - 60.0, row_y(2))),
+            Box::new(|ui, _| {
+                let d = ui.get_panel();
+                expect(
+                    d.title == "a.txt" && d.sig == "none — text",
+                    format!("{} / {}", d.title, d.sig),
+                )
+            }),
+        ),
+        (
+            "Measure on a folder draws the space map",
+            Box::new(|ui, _| {
+                click(ui, LIST_X - 60.0, row_y(0));
+                click(ui, 819.0, 275.0);
+            }),
+            Box::new(|ui, _| {
+                let d = ui.get_panel();
+                expect(
+                    d.title == "Alpha" && d.measured,
+                    format!("{} measured {}", d.title, d.measured),
+                )
+            }),
+        ),
+        (
+            "i closes the panel",
+            Box::new(|ui, _| key_text(ui, "i")),
+            Box::new(|ui, _| expect(!ui.get_panel_open(), "panel open".into())),
+        ),
+        (
             "open the big folder by typing it",
             Box::new(|ui, c| {
                 click(ui, 470.0, 49.0);

@@ -34,6 +34,7 @@ fn main() {
     }
     for (f, n) in [
         ("notes.md", 2_300),
+        ("Documents/manual.pdf", 2_400_000),
         ("report 2026.pdf", 840_000),
         ("photo-1.jpg", 3_100_000),
         ("photo-10.jpg", 2_900_000),
@@ -103,6 +104,23 @@ fn main() {
             let o = std::env::args().nth(1).unwrap();
             move |ui| save(ui, &format!("{o}/miller-phosphor.png"))
         }),
+        Box::new(|ui| {
+            ui.invoke_panel_toggle();
+            ui.invoke_panel_action("measure".into());
+        }),
+        Box::new(|_| {}),
+        Box::new(|_| {}),
+        Box::new({
+            let o = std::env::args().nth(1).unwrap();
+            move |ui| save(ui, &format!("{o}/panel-folder.png"))
+        }),
+        Box::new(|ui| ui.invoke_m_select(0, 4)),
+        Box::new(|_| {}),
+        Box::new({
+            let o = std::env::args().nth(1).unwrap();
+            move |ui| save(ui, &format!("{o}/panel-file.png"))
+        }),
+        Box::new(|ui| ui.invoke_panel_toggle()),
         Box::new(|ui| {
             ui.global::<stoa_files::Theme>().set_phosphor(false);
             ui.invoke_set_mode(0);

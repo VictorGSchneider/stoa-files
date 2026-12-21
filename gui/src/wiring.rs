@@ -42,9 +42,25 @@ struct App {
     /// Keyboard moves in the columns view open the next column after 110 ms.
     debounce: slint::Timer,
     pending: u64,
+    /// The right-hand panel; a RefCell so `refresh` can follow the cursor.
+    panel: RefCell<crate::panel::Panel>,
 }
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
+
+/// A panel job finished.
+fn deliver(generation: u64, done: crate::panel::Done) {
+    with(|a| {
+        let ran = matches!(done, crate::panel::Done::Ran(_));
+        let shown = a.panel.borrow_mut().accept(generation, done);
+        if ran {
+            a.panel.borrow_mut().reload();
+        }
+        if shown || ran {
+            a.refresh();
+        }
+    });
+}
 
 thread_local! { static LATER: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) }; }
 
@@ -109,6 +125,7 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         palette: vec![],
         debounce: slint::Timer::default(),
         pending: 0,
+        panel: RefCell::default(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -191,6 +208,18 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     });
     ui.on_key(|text, ctrl, alt, shift| {
         with(|a| a.key(&text, ctrl, alt, shift));
+    });
+    ui.on_panel_toggle(|| {
+        with(|a| a.toggle_panel());
+    });
+    ui.on_panel_action(|s| {
+        with(|a| a.panel_action(&s));
+    });
+    ui.on_panel_tile(|i| {
+        with(|a| a.panel_tile(i as usize));
+    });
+    ui.on_panel_undo(|id| {
+        with(|a| a.panel.borrow_mut().undo(id.to_string(), deliver));
     });
     ui.on_m_select(|k, i| {
         with(|a| a.m_cursor(k as usize, i as usize, false));
@@ -613,6 +642,10 @@ impl App {
         if self.tab().view.mode == ViewMode::Columns && !ctrl && !alt && self.m_key(&is, text) {
             return;
         }
+        if text == "i" && !ctrl && !alt {
+            self.toggle_panel();
+            return;
+        }
         if alt && is(Key::LeftArrow) {
             self.history(true);
         } else if alt && is(Key::RightArrow) {
@@ -664,6 +697,96 @@ impl App {
             self.engine.send(Command::OpenTerminal {
                 dir: self.tab().cur.clone(),
             });
+        }
+    }
+
+    fn toggle_panel(&mut self) {
+        let open = !self.panel.borrow().open;
+        self.panel.borrow_mut().open = open;
+        if !open {
+            self.panel.borrow_mut().retarget(None, deliver);
+        }
+        self.refresh();
+    }
+
+    /// What the panel describes: the entry under the cursor, else the folder.
+    fn panel_entry(&self) -> (Option<files_core::entry::Entry>, Option<usize>) {
+        let t = self.tab();
+        let c = if t.view.mode == ViewMode::Columns {
+            t.col(t.focus)
+        } else {
+            t
+        };
+        match c.selected_entry() {
+            Some(e) => {
+                let count = t
+                    .children
+                    .iter()
+                    .find(|k| k.tab.cur == e.path)
+                    .map(|k| k.tab.rows.len());
+                (Some(e.clone()), count)
+            }
+            None => (
+                Some(files_core::entry::Entry::from_path(&c.cur)),
+                Some(c.rows.len()),
+            ),
+        }
+    }
+
+    fn panel_action(&mut self, a: &str) {
+        let Some(e) = self.panel_entry().0 else {
+            return;
+        };
+        match a {
+            "open" if e.is_dir() => self.go(e.path.clone()),
+            "open" => self.engine.send(Command::Open {
+                path: e.path.clone(),
+            }),
+            "copy" => {
+                let mut c = std::process::Command::new("wl-copy");
+                c.arg(&e.path);
+                self.status = if files_app::launch::spawn(c).is_ok() {
+                    "Path copied".into()
+                } else {
+                    "wl-copy is not installed".into()
+                };
+            }
+            "term" => {
+                let dir = if e.is_dir() {
+                    e.path.clone()
+                } else {
+                    e.path.parent().map(PathBuf::from).unwrap_or_default()
+                };
+                self.engine.send(Command::OpenTerminal { dir });
+            }
+            "sums" => self.panel.borrow_mut().checksums(deliver),
+            "measure" => self.panel.borrow_mut().measure(deliver),
+            "stop" => self.panel.borrow_mut().stop(),
+            "sift" => self.panel.borrow_mut().run_sift(deliver),
+            _ => {}
+        }
+        self.refresh();
+    }
+
+    /// A block of the space map: a folder opens.
+    fn panel_tile(&mut self, i: usize) {
+        let Some(path) = self.panel_entry().0.map(|e| e.path) else {
+            return;
+        };
+        let child = {
+            let p = self.panel.borrow();
+            let Some(n) = p.node_for(&path) else { return };
+            let (w, h) = crate::panel_view::MAP;
+            crate::inspector::tiles(n, w, h, 14)
+                .get(i)
+                .and_then(|t| t.child)
+                .and_then(|c| n.children.get(c))
+                .filter(|c| c.is_dir)
+                .map(|c| c.path.clone())
+        };
+        if let Some(p) = child {
+            self.go(p);
+            self.refresh();
         }
     }
 
@@ -777,6 +900,19 @@ impl App {
                 |m| ui.set_mcols(m),
                 self.miller_cols(ui.get_m_col_width()),
             );
+        }
+        let open = self.panel.borrow().open;
+        ui.set_panel_open(open);
+        if open {
+            let (e, count) = self.panel_entry();
+            self.panel
+                .borrow_mut()
+                .retarget(e.as_ref().map(|e| e.path.clone()), deliver);
+            ui.set_panel(crate::panel_view::data(
+                &self.panel.borrow(),
+                e.as_ref(),
+                count,
+            ));
         }
         ui.set_can_back(!t.back.is_empty());
         ui.set_can_forward(!t.fwd.is_empty());

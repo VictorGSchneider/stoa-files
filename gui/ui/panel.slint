@@ -1,0 +1,131 @@
+// The right-hand panel: Inspect for files, Footprint and Sift for folders.
+import { Theme } from "theme.slint";
+
+export struct KV { k: string, v: string }
+export struct TileV { x: float, y: float, w: float, h: float, name: string, size: string, kind: int }
+export struct Seg { label: string, size: string, frac: float, kind: int }
+export struct PlanRow { name: string, to: string, ok: bool }
+export struct MoveRow { id: string, text: string, undone: bool }
+export struct PanelData {
+    title: string, sub: string, is-dir: bool, has-target: bool,
+    sig: string, verdict: string, hist: [float], look: [string],
+    info: [KV], sums: [KV], sums-busy: bool,
+    measured: bool, measuring: bool, tiles: [TileV], kinds: [Seg], grew: string, tips: [KV],
+    rules: [string], plan: [PlanRow], can-run: bool, moves: [MoveRow], note: string,
+}
+
+component Btn inherits Rectangle {
+    in property <string> label;
+    callback clicked;
+    height: 24px; width: t.preferred-width + 16px; border-radius: 3px;
+    border-width: 1px; border-color: ta.has-hover ? Theme.accent : Theme.border; background: Theme.bg-dark;
+    t := Text { text: label; color: Theme.fg; font-family: Theme.mono-font; font-size: 11px; vertical-alignment: center; horizontal-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Heading inherits Text {
+    color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 11px; height: 22px; vertical-alignment: bottom;
+}
+
+component Pair inherits HorizontalLayout {
+    in property <string> k; in property <string> v;
+    spacing: 8px;
+    Text { width: 72px; text: k; color: Theme.fg-dark; font-family: Theme.mono-font; font-size: 11px; }
+    Text { text: v; color: Theme.fg; font-family: Theme.mono-font; font-size: 11px; wrap: word-wrap; }
+}
+
+export component Panel inherits Rectangle {
+    in property <PanelData> d;
+    callback action(string);
+    callback tile(int);
+    callback undo(string);
+    property <[color]> kc: [Theme.accent, Theme.folder, #8a9a6c, #5a7a8a, #b36b5a, #946a7a, Theme.fg-dark];
+    background: Theme.bg-dark;
+    Rectangle { x: 0; width: 1px; background: Theme.border; }
+    Flickable {
+        x: 1px; width: parent.width - 1px;
+        viewport-height: col.preferred-height + 24px;
+        col := VerticalLayout {
+            padding: 14px; spacing: 6px; alignment: start;
+            Text { text: d.title; color: Theme.fg; font-family: Theme.mono-font; font-size: 15px; overflow: elide; }
+            Text { text: d.sub; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 11px; }
+            if d.has-target: HorizontalLayout {
+                spacing: 6px; alignment: start;
+                Btn { label: "Open"; clicked => { action("open"); } }
+                Btn { label: "Copy path"; clicked => { action("copy"); } }
+                Btn { label: "Terminal"; clicked => { action("term"); } }
+            }
+            // Files: Inspect
+            if !d.is-dir && d.has-target: VerticalLayout {
+                spacing: 4px;
+                Heading { text: "Inspect"; }
+                Pair { k: "signature"; v: d.sig; }
+                Pair { k: "bytes"; v: d.verdict; }
+                Rectangle {
+                    height: 36px;
+                    for h[i] in d.hist: Rectangle {
+                        x: i * (parent.width / 64); width: max(1px, parent.width / 64 - 1px);
+                        height: max(h > 0 ? 1px : 0px, 34px * h); y: parent.height - self.height;
+                        background: Theme.accent;
+                    }
+                }
+                for l in d.look: Text { text: l; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 10px; overflow: elide; }
+                Heading { text: "Checksums"; }
+                if d.sums.length == 0: HorizontalLayout { alignment: start;
+                    Btn { label: d.sums-busy ? "Computing… (stop)" : "Compute MD5, SHA-1, SHA-256, BLAKE2b"; clicked => { action(d.sums-busy ? "stop" : "sums"); } } }
+                for s in d.sums: Pair { k: s.k; v: s.v; }
+            }
+            // Folders: Footprint
+            if d.is-dir && d.has-target: VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout { Heading { text: "Space map"; } Heading { text: d.measured ? "click a block to open it" : ""; horizontal-alignment: right; } }
+                map := Rectangle {
+                    height: 180px; border-width: 1px; border-color: Theme.border; border-radius: 3px;
+                    if !d.measured: VerticalLayout { alignment: center; spacing: 8px;
+                        HorizontalLayout { alignment: center;
+                            Btn { label: d.measuring ? "Measuring… (stop)" : "Measure"; clicked => { action(d.measuring ? "stop" : "measure"); } } }
+                    }
+                    for t[i] in d.tiles: Rectangle {
+                        x: t.x * 1px; y: t.y * 1px; width: t.w * 1px; height: t.h * 1px;
+                        border-width: 1px; border-color: Theme.bg-dark;
+                        background: kc[t.kind].with-alpha(ta.has-hover ? 0.45 : 0.28);
+                        clip: true;
+                        Text { x: 4px; y: 3px; width: parent.width - 6px; text: t.name; color: Theme.fg; font-family: Theme.mono-font; font-size: 10px; overflow: elide; visible: parent.height > 14px; }
+                        Text { x: 4px; y: 15px; text: t.size; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 9px; visible: parent.height > 28px; }
+                        ta := TouchArea { clicked => { tile(i); } }
+                    }
+                }
+                if d.measured: Rectangle {
+                    height: 8px; border-radius: 2px; clip: true;
+                    HorizontalLayout {
+                        for s in d.kinds: Rectangle { horizontal-stretch: s.frac; background: kc[s.kind]; }
+                    }
+                }
+                for s in d.kinds: HorizontalLayout { spacing: 6px;
+                    Rectangle { width: 8px; height: 8px; y: 3px; background: kc[s.kind]; }
+                    Text { text: s.label; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 11px; }
+                    Text { text: s.size; color: Theme.fg; font-family: Theme.mono-font; font-size: 11px; horizontal-alignment: right; }
+                }
+                if d.grew != "": Pair { k: "since last"; v: d.grew; }
+                for t in d.tips: Pair { k: t.k; v: t.v; }
+                // Sift
+                Heading { text: "Sift rules"; }
+                if d.rules.length == 0: Text { text: "No rule watches this folder."; color: Theme.fg-dark; font-family: Theme.mono-font; font-size: 11px; }
+                for r in d.rules: Text { text: r; color: Theme.fg; font-family: Theme.mono-font; font-size: 11px; wrap: word-wrap; }
+                for p in d.plan: HorizontalLayout { spacing: 6px;
+                    Text { width: 40%; text: p.name; color: p.ok ? Theme.fg : Theme.fg-dark; font-family: Theme.mono-font; font-size: 10px; overflow: elide; }
+                    Text { text: p.ok ? "→ " + p.to : p.to; color: p.ok ? Theme.accent : Theme.fg-dark; font-family: Theme.mono-font; font-size: 10px; overflow: elide; }
+                }
+                if d.can-run: HorizontalLayout { alignment: start; Btn { label: "Run these moves"; clicked => { action("sift"); } } }
+                for m in d.moves: HorizontalLayout { spacing: 6px;
+                    Text { text: m.text; color: m.undone ? Theme.fg-dark : Theme.fg-dim; font-family: Theme.mono-font; font-size: 10px; overflow: elide; }
+                    if !m.undone: Btn { label: "Undo"; clicked => { undo(m.id); } }
+                }
+            }
+            // Info
+            if d.has-target: Heading { text: "Info"; }
+            for kv in d.info: Pair { k: kv.k; v: kv.v; }
+            if d.note != "": Text { text: d.note; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 11px; wrap: word-wrap; }
+        }
+    }
+}
