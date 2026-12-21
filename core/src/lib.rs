@@ -1,3 +1,4 @@
+pub mod apps;
 pub mod columns;
 pub mod config;
 pub mod entry;
