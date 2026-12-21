@@ -315,6 +315,17 @@ impl App {
     fn tab(&self) -> &TabState {
         &self.tabs[self.current].1
     }
+    /// The list the keyboard is in: the focused column in the columns view.
+    fn focused_col_mut(&mut self) -> &mut TabState {
+        let t = self.tab_mut();
+        if t.view.mode == ViewMode::Columns {
+            let f = t.focus;
+            t.col_mut(f)
+        } else {
+            t
+        }
+    }
+
     fn tab_mut(&mut self) -> &mut TabState {
         &mut self.tabs[self.current].1
     }
@@ -861,6 +872,7 @@ impl App {
                 let from = need(&sel)?;
                 c::rename(&from, &n)
                     .map(|to| {
+                        self.focused_col_mut().select_path(to.clone());
                         self.undo.push(Undo::Renamed { from, to });
                         format!("Renamed to {n}")
                     })

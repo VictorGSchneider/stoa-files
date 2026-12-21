@@ -700,20 +700,8 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             Box::new(|ui, _| expect(!ui.get_keys_open(), "open".into())),
         ),
         (
-            "space: quick look at the selected file",
+            "space: quick look at the file just renamed",
             Box::new(|ui, _| {
-                let i = (0..ui.get_rows().row_count())
-                    .find(|&i| {
-                        ui.get_rows()
-                            .row_data(i)
-                            .unwrap()
-                            .cells
-                            .row_data(0)
-                            .unwrap()
-                            == "bee.txt"
-                    })
-                    .unwrap();
-                click(ui, LIST_X, row_y(i));
                 key_text(ui, " ");
             }),
             Box::new(|ui, _| {

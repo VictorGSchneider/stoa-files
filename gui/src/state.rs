@@ -158,6 +158,12 @@ impl TabState {
         self.selected.and_then(|i| self.rows.entry(i))
     }
 
+    /// Selects `path`, now or as soon as the folder lists it (after a rename).
+    pub fn select_path(&mut self, path: PathBuf) {
+        self.selected_path = Some(path);
+        self.reselect();
+    }
+
     fn reselect(&mut self) {
         self.selected = self
             .selected_path
