@@ -114,7 +114,7 @@ pub fn scan(top: &Path, cancel: &dyn Fn() -> bool) -> Result<Node, Cancelled> {
             n.size = n.own + n.small + ch.iter().map(|c| c.size).sum::<u64>();
             n.unreadable += ch.iter().map(|c| c.unreadable).sum::<u32>();
         }
-        ch.sort_by(|a, b| b.size.cmp(&a.size));
+        ch.sort_by_key(|c| std::cmp::Reverse(c.size));
         n.children = ch;
         if parent == usize::MAX {
             return Ok(n);
@@ -347,7 +347,7 @@ pub fn suggestions(root: &Node) -> Vec<Tip> {
     if !idle.is_empty() {
         tips.push(Tip { title: "Build folders of idle projects", why: "node_modules and target untouched for a month; installing or building brings them back.", size: idle.iter().map(|n| n.size).sum(), paths: idle.iter().map(|n| n.path.clone()).collect(), command: "" });
     }
-    tips.sort_by(|a, b| b.size.cmp(&a.size));
+    tips.sort_by_key(|t| std::cmp::Reverse(t.size));
     tips
 }
 

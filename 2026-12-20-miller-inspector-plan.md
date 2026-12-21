@@ -64,3 +64,9 @@ terminal here, Measure sizes, Copy path, Sort by Name/Size/Date/Kind (current
 marked), Show/Hide dotfiles. On an item: Open, Open with terminal here, Copy
 path, Rename, Move to Trash, Measure (folders). Seen in Phosphor (print sent by
 Vick on 2026-12-20).
+
+## Task 7: Keys sheet, command line, quick look (from Phosphor prints)
+`?` shows the keys sheet; `:` opens a command line over the status bar (cd,
+mkdir, touch, mv, cp, rm, find, open, sort, hidden, du, sha, tab, term, undo);
+space shows a quick look (`ls -l` style for folders, first look for files).
+hjkl move like the arrows in the columns view.
