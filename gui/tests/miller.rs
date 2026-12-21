@@ -119,3 +119,20 @@ fn short_sizes_like_phosphor() {
     assert_eq!(short_size(3_100_000), "3.0M");
     assert_eq!(short_size(240 * 1024 * 1024 * 1024), "240G");
 }
+
+#[test]
+fn selection_follows_a_rename_once_the_folder_reports_it() {
+    let mut t = loaded("/r", &[("a.txt", Kind::File), ("z.txt", Kind::File)]);
+    t.select(0);
+    t.select_path(PathBuf::from("/r/b.txt"));
+    t.apply(Event::Changed {
+        tab: 1,
+        generation: 1,
+        upsert: vec![ent(Path::new("/r"), "b.txt", Kind::File)],
+        removed: vec![PathBuf::from("/r/a.txt")],
+    });
+    assert_eq!(
+        t.selected_entry().map(|e| e.path.clone()),
+        Some(PathBuf::from("/r/b.txt"))
+    );
+}

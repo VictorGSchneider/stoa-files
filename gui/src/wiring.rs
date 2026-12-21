@@ -44,6 +44,8 @@ struct App {
     pending: u64,
     /// The right-hand panel; a RefCell so `refresh` can follow the cursor.
     panel: RefCell<crate::panel::Panel>,
+    /// What `:undo` can take back, newest last.
+    undo: Vec<crate::command::Undo>,
 }
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
@@ -126,6 +128,7 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         debounce: slint::Timer::default(),
         pending: 0,
         panel: RefCell::default(),
+        undo: vec![],
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -209,6 +212,27 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.on_key(|text, ctrl, alt, shift| {
         with(|a| a.key(&text, ctrl, alt, shift));
     });
+    ui.on_cmd_edited(|s| {
+        with(|a| {
+            if let Some(ui) = a.ui.upgrade() {
+                let kv: Vec<crate::KV> = crate::command::suggest(&s)
+                    .into_iter()
+                    .map(|(k, v)| crate::KV {
+                        k: k.into(),
+                        v: v.into(),
+                    })
+                    .collect();
+                ui.set_cmd_suggest(ModelRc::new(VecModel::from(kv)));
+                ui.set_cmd_error("".into());
+            }
+        });
+    });
+    ui.on_cmd_run(|s| {
+        with(|a| a.command(&s));
+    });
+    ui.on_menu(|s| {
+        with(|a| a.menu(&s));
+    });
     ui.on_panel_toggle(|| {
         with(|a| a.toggle_panel());
     });
@@ -291,6 +315,17 @@ impl App {
     fn tab(&self) -> &TabState {
         &self.tabs[self.current].1
     }
+    /// The list the keyboard is in: the focused column in the columns view.
+    fn focused_col_mut(&mut self) -> &mut TabState {
+        let t = self.tab_mut();
+        if t.view.mode == ViewMode::Columns {
+            let f = t.focus;
+            t.col_mut(f)
+        } else {
+            t
+        }
+    }
+
     fn tab_mut(&mut self) -> &mut TabState {
         &mut self.tabs[self.current].1
     }
@@ -639,11 +674,23 @@ impl App {
     fn key(&mut self, text: &str, ctrl: bool, alt: bool, _shift: bool) {
         let is = |k: Key| text == SharedString::from(k).as_str();
         let page = self.capacity as isize;
+        let plain = !ctrl && !alt;
         if self.tab().view.mode == ViewMode::Columns && !ctrl && !alt && self.m_key(&is, text) {
             return;
         }
         if text == "i" && !ctrl && !alt {
             self.toggle_panel();
+            return;
+        }
+        if !ctrl && !alt && (text == ":" || text == "?" || text == " ") {
+            if let Some(ui) = self.ui.upgrade() {
+                match text {
+                    ":" => later(&ui, |ui| ui.invoke_open_cmd()),
+                    "?" => ui.set_keys_open(!ui.get_keys_open()),
+                    _ if ui.get_ql_open() => ui.set_ql_open(false),
+                    _ => self.quick_look(),
+                }
+            }
             return;
         }
         if alt && is(Key::LeftArrow) {
@@ -660,13 +707,13 @@ impl App {
             if let Some(ui) = self.ui.upgrade() {
                 later(&ui, |ui| ui.invoke_open_palette());
             }
-        } else if is(Key::UpArrow) {
+        } else if is(Key::UpArrow) || (plain && text == "k") {
             self.select_move(-(self.per_row as isize));
-        } else if is(Key::DownArrow) {
+        } else if is(Key::DownArrow) || (plain && text == "j") {
             self.select_move(self.per_row as isize);
-        } else if is(Key::LeftArrow) && self.per_row > 1 {
+        } else if (is(Key::LeftArrow) || (plain && text == "h")) && self.per_row > 1 {
             self.select_move(-1);
-        } else if is(Key::RightArrow) && self.per_row > 1 {
+        } else if (is(Key::RightArrow) || (plain && text == "l")) && self.per_row > 1 {
             self.select_move(1);
         } else if is(Key::PageUp) {
             self.select_move(-page);
@@ -698,6 +745,276 @@ impl App {
                 dir: self.tab().cur.clone(),
             });
         }
+    }
+
+    /// The folder on screen: the focused column in the columns view.
+    fn shown_folder(&self) -> PathBuf {
+        let t = self.tab();
+        if t.view.mode == ViewMode::Columns {
+            t.col(t.focus).cur.clone()
+        } else {
+            t.cur.clone()
+        }
+    }
+
+    fn menu(&mut self, action: &str) {
+        use files_core::columns::ColumnId;
+        let sel = {
+            let t = self.tab();
+            let c = if t.view.mode == ViewMode::Columns {
+                t.col(t.focus)
+            } else {
+                t
+            };
+            c.selected_entry().map(|e| e.path.clone())
+        };
+        match action {
+            "open" | "term" | "copy" => self.panel_action(action),
+            "mkdir" => {
+                let p = crate::state::new_folder_name(&self.shown_folder());
+                self.status = match std::fs::create_dir(&p) {
+                    Ok(()) => format!(
+                        "Made {}",
+                        p.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                    Err(e) => format!("Could not make the folder: {e}"),
+                };
+            }
+            "tab" => self.new_tab(self.shown_folder()),
+            "measure" => {
+                if !self.panel.borrow().open {
+                    self.toggle_panel();
+                }
+                self.panel_action("measure");
+            }
+            "trash" => {
+                let Some(p) = sel else { return };
+                self.status = format!(
+                    "Moving {} to the Trash…",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                );
+                std::thread::spawn(move || {
+                    let msg = match files_core::trash::trash(&p) {
+                        Ok(files_core::trash::Trashed::Bin(_)) => "Moved to the Trash".to_string(),
+                        Ok(files_core::trash::Trashed::Remote(r)) => {
+                            format!("Moved to the {r} trash")
+                        }
+                        Err(e) => format!("Could not move it to the Trash: {e}"),
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with(|a| {
+                            a.status = msg;
+                            a.refresh();
+                        });
+                    });
+                });
+            }
+            "hidden" => {
+                let mut v = self.tab().view.clone();
+                v.show_hidden = !v.show_hidden;
+                self.set_view(v);
+            }
+            s if s.starts_with("sort-") => {
+                let col = match s {
+                    "sort-size" => ColumnId::Size,
+                    "sort-date" => ColumnId::Modified,
+                    "sort-kind" => ColumnId::Mime,
+                    _ => ColumnId::Name,
+                };
+                let v = crate::state::sorted_by(&self.tab().view, col);
+                self.set_view(v);
+            }
+            _ => {}
+        }
+        self.refresh();
+    }
+
+    /// A line typed after `:`. Errors keep the line open with the message.
+    fn command(&mut self, line: &str) {
+        use crate::command::{self as c, Cmd, Undo};
+        let Some(ui) = self.ui.upgrade() else { return };
+        let sel = {
+            let t = self.tab();
+            let col = if t.view.mode == ViewMode::Columns {
+                t.col(t.focus)
+            } else {
+                t
+            };
+            col.selected_entry().map(|e| e.path.clone())
+        };
+        let here = self.shown_folder();
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let need = |s: &Option<PathBuf>| {
+            s.clone()
+                .ok_or_else(|| "select something first".to_string())
+        };
+        let r: Result<String, String> = (|| match c::parse(line)? {
+            Cmd::Cd(p) => {
+                self.go(files_app::launch::expand_input(&p, &home, &here));
+                Ok(String::new())
+            }
+            Cmd::Mkdir(n) => c::make_dir(&here, &n)
+                .map(|p| {
+                    self.undo.push(Undo::Created(p));
+                    format!("Made {n}")
+                })
+                .map_err(|e| e.to_string()),
+            Cmd::Touch(n) => c::touch(&here, &n)
+                .map(|p| {
+                    self.undo.push(Undo::Created(p));
+                    format!("Made {n}")
+                })
+                .map_err(|e| e.to_string()),
+            Cmd::Mv(n) => {
+                let from = need(&sel)?;
+                c::rename(&from, &n)
+                    .map(|to| {
+                        self.focused_col_mut().select_path(to.clone());
+                        self.undo.push(Undo::Renamed { from, to });
+                        format!("Renamed to {n}")
+                    })
+                    .map_err(|e| e.to_string())
+            }
+            Cmd::Cp(n) => {
+                let from = need(&sel)?;
+                c::duplicate(&from, &n)
+                    .map(|p| {
+                        self.undo.push(Undo::Created(p));
+                        format!("Copied to {n}")
+                    })
+                    .map_err(|e| e.to_string())
+            }
+            Cmd::Rm => {
+                need(&sel)?;
+                self.menu("trash");
+                Ok(String::new())
+            }
+            Cmd::Open => {
+                self.panel_action("open");
+                Ok(String::new())
+            }
+            Cmd::Sort(col) => {
+                let v = crate::state::sorted_by(&self.tab().view, col);
+                self.set_view(v);
+                Ok(String::new())
+            }
+            Cmd::Hidden => {
+                self.menu("hidden");
+                Ok(String::new())
+            }
+            Cmd::Du => {
+                self.menu("measure");
+                Ok(String::new())
+            }
+            Cmd::Term => {
+                self.panel_action("term");
+                Ok(String::new())
+            }
+            Cmd::Tab(p) => {
+                let to = p.map_or(here.clone(), |p| {
+                    files_app::launch::expand_input(&p, &home, &here)
+                });
+                self.new_tab(to);
+                Ok(String::new())
+            }
+            Cmd::Undo => {
+                let u = self.undo.pop().ok_or("nothing to undo")?;
+                c::undo(&u).map(|_| "Undone".to_string()).map_err(|e| {
+                    self.undo.push(u);
+                    e.to_string()
+                })
+            }
+            Cmd::Sha(expected) => {
+                let f = need(&sel)?;
+                std::thread::spawn(move || {
+                    let msg = match files_core::inspect::sums(&f, &|| false) {
+                        Ok(s) => {
+                            let sha = s
+                                .iter()
+                                .find(|x| x.0 == "SHA-256")
+                                .map(|x| x.1.clone())
+                                .unwrap_or_default();
+                            match expected {
+                                Some(e) if e.eq_ignore_ascii_case(&sha) => {
+                                    format!("SHA-256 matches: {sha}")
+                                }
+                                Some(_) => format!("SHA-256 does NOT match: {sha}"),
+                                None => format!("SHA-256 {sha}"),
+                            }
+                        }
+                        Err(e) => format!("sha: {e}"),
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with(|a| {
+                            a.status = msg;
+                            a.refresh();
+                        })
+                        .unwrap_or(())
+                    });
+                });
+                Ok("Computing SHA-256…".into())
+            }
+        })();
+        match r {
+            Ok(msg) => {
+                if !msg.is_empty() {
+                    self.status = msg;
+                }
+                later(&ui, |ui| ui.invoke_close_overlays());
+            }
+            Err(e) => ui.set_cmd_error(e.into()),
+        }
+        self.refresh();
+    }
+
+    /// Space: an `ls -l` of a folder, or the first look at a file.
+    fn quick_look(&mut self) {
+        let Some(e) = self.panel_entry().0 else {
+            return;
+        };
+        let Some(ui) = self.ui.upgrade() else { return };
+        ui.set_ql_title(e.display_name().into());
+        ui.set_ql_sub("…".into());
+        ui.set_ql_lines(ModelRc::default());
+        ui.set_ql_has_picture(false);
+        ui.set_ql_open(true);
+        let path = e.path.clone();
+        std::thread::spawn(move || {
+            let picture = crate::state::preview(&path, 732, 470);
+            let (sub, lines) = match &picture {
+                Some(_) => {
+                    let (w, h) = image::image_dimensions(&path).unwrap_or((0, 0));
+                    let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+                    (
+                        format!("image · {w}×{h} · {}", crate::state::short_size(size)),
+                        vec![],
+                    )
+                }
+                None => crate::state::quick_look(&path),
+            };
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    if let Some(ui) = a.ui.upgrade().filter(|u| u.get_ql_open()) {
+                        ui.set_ql_sub(sub.into());
+                        ui.set_ql_lines(ModelRc::new(VecModel::from(
+                            lines
+                                .into_iter()
+                                .map(SharedString::from)
+                                .collect::<Vec<_>>(),
+                        )));
+                        if let Some((w, h, px)) = picture {
+                            let buf =
+                                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                                    &px, w, h,
+                                );
+                            ui.set_ql_picture(slint::Image::from_rgba8(buf));
+                            ui.set_ql_has_picture(true);
+                        }
+                    }
+                })
+                .unwrap_or(())
+            });
+        });
     }
 
     fn toggle_panel(&mut self) {
@@ -901,6 +1218,19 @@ impl App {
                 self.miller_cols(ui.get_m_col_width()),
             );
         }
+        let c = if columns_view { t.col(t.focus) } else { t };
+        ui.set_menu_sel(c.selected.is_some());
+        ui.set_menu_hidden(t.view.show_hidden);
+        ui.set_menu_sort(
+            match t.view.sort.col {
+                ColumnId::Size => "size",
+                ColumnId::Modified => "date",
+                ColumnId::Mime => "kind",
+                ColumnId::Name => "name",
+                _ => "",
+            }
+            .into(),
+        );
         let open = self.panel.borrow().open;
         ui.set_panel_open(open);
         if open {

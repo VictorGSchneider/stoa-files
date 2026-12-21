@@ -158,7 +158,7 @@ pub fn places_from(home: &Path, user_dirs: &str, bookmarks: &str, mountinfo: &st
     }
     v.push(Place {
         name: "Trash".into(),
-        path: home.join(".local/share/Trash/files"),
+        path: crate::trash::home_trash().join("files"),
         kind: PlaceKind::Trash,
     });
     v

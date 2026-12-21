@@ -158,6 +158,12 @@ impl TabState {
         self.selected.and_then(|i| self.rows.entry(i))
     }
 
+    /// Selects `path`, now or as soon as the folder lists it (after a rename).
+    pub fn select_path(&mut self, path: PathBuf) {
+        self.selected_path = Some(path);
+        self.reselect();
+    }
+
     fn reselect(&mut self) {
         self.selected = self
             .selected_path
@@ -387,4 +393,97 @@ pub fn short_size(n: u64) -> String {
         }
     }
     unreachable!()
+}
+
+/// "New folder", or "New folder 2" and so on when the name is taken.
+pub fn new_folder_name(dir: &std::path::Path) -> PathBuf {
+    std::iter::once("New folder".to_string())
+        .chain((2..).map(|n| format!("New folder {n}")))
+        .map(|n| dir.join(n))
+        .find(|p| std::fs::symlink_metadata(p).is_err())
+        .expect("some number is free")
+}
+
+/// The view sorted by `col` from the menu: sizes and dates biggest/newest first.
+pub fn sorted_by(v: &ViewConfig, col: files_core::columns::ColumnId) -> ViewConfig {
+    use files_core::columns::ColumnId::*;
+    let mut v = v.clone();
+    v.sort.col = col;
+    v.sort.desc = matches!(col, Size | Modified | Created | Accessed);
+    v
+}
+
+/// Quick look: a folder as `ls -l` (folders first, up to 200), a file as its
+/// first look. Returns (subtitle, lines). Reads the disk: call off the UI thread.
+pub fn quick_look(path: &std::path::Path) -> (String, Vec<String>) {
+    use files_core::columns::{ColumnId, cell};
+    use files_core::entry::Entry;
+    if path.is_dir() {
+        let Ok(rd) = std::fs::read_dir(path) else {
+            return ("cannot be read".into(), vec![]);
+        };
+        let mut es: Vec<Entry> = rd
+            .flatten()
+            .take(200)
+            .map(|d| Entry::from_path(&d.path()))
+            .collect();
+        es.sort_by(|a, b| {
+            b.is_dir().cmp(&a.is_dir()).then_with(|| {
+                files_core::columns::natural_cmp(&a.display_name(), &b.display_name())
+            })
+        });
+        let lines = es
+            .iter()
+            .map(|e| {
+                let mode = crate::inspector::mode_string(e.mode);
+                let size = if e.is_dir() {
+                    "-".to_string()
+                } else {
+                    short_size(e.size)
+                };
+                let name = if e.is_dir() {
+                    format!("{}/", e.display_name())
+                } else {
+                    e.display_name()
+                };
+                format!(
+                    "{}  {:>6}  {}  {}",
+                    &mode[..10],
+                    size,
+                    cell(ColumnId::Modified, e),
+                    name
+                )
+            })
+            .collect();
+        return (format!("{} items", es.len()), lines);
+    }
+    match files_core::inspect::inspect_file(path) {
+        Ok(r) => (
+            format!(
+                "{} · {}",
+                if r.text { "text" } else { r.signature.as_str() },
+                short_size(std::fs::metadata(path).map_or(0, |m| m.len()))
+            ),
+            r.look,
+        ),
+        Err(e) => (e.to_string(), vec![]),
+    }
+}
+
+/// A PNG or JPEG scaled to fit `max_w`×`max_h` (never enlarged), as RGBA
+/// bytes; None when it cannot be decoded. Call off the UI thread.
+pub fn preview(path: &std::path::Path, max_w: u32, max_h: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let img = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    let img = if img.width() > max_w || img.height() > max_h {
+        img.thumbnail(max_w, max_h)
+    } else {
+        img
+    };
+    let rgba = img.into_rgba8();
+    Some((rgba.width(), rgba.height(), rgba.into_raw()))
 }

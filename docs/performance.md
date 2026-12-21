@@ -9,7 +9,7 @@ Measured 2026-12-20 (after the review fixes) on the development machine (Ryzen 7
 
 In a 100,000-item folder (release, `app/tests/rows.rs`): switching the sort to Type < 100 ms, 200 column-width changes < 100 ms, 100 single-file changes < 200 ms.
 
-Release binary: 17 MB (`scripts/size-check.sh`).
+Release binary: 19 MB (`scripts/size-check.sh`; 17 MB before the Miller/inspector branch).
 
 Targets (design): first list < 300 ms; RSS < 60 MB (1k) and < 200 MB (100k); binary < 25 MB; no CPU while idle.
 

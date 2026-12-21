@@ -62,6 +62,32 @@ fn ctrl(ui: &AppWindow, t: &str) {
     ui.window()
         .dispatch_event(WindowEvent::KeyReleased { text: c });
 }
+fn right(ui: &AppWindow, x: f32, y: f32) {
+    let p = at(x, y);
+    moved(ui, p);
+    ui.window().dispatch_event(WindowEvent::PointerPressed {
+        position: p,
+        button: PointerEventButton::Right,
+    });
+    ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position: p,
+        button: PointerEventButton::Right,
+    });
+}
+/// Saves the window as $SIM_SHOT/<name>.png, for a person to look at.
+fn shot(ui: &AppWindow, name: &str) {
+    if let Ok(d) = std::env::var("SIM_SHOT") {
+        let d = std::path::Path::new(&d).join(format!("{name}.png"));
+        let img = ui.window().take_snapshot().unwrap();
+        let f = std::fs::File::create(d).unwrap();
+        let mut enc = png::Encoder::new(f, img.width(), img.height());
+        enc.set_color(png::ColorType::Rgba);
+        enc.write_header()
+            .unwrap()
+            .write_image_data(img.as_bytes())
+            .unwrap();
+    }
+}
 fn type_str(ui: &AppWindow, s: &str) {
     for ch in s.chars() {
         key_text(ui, &ch.to_string());
@@ -82,6 +108,8 @@ const MX: f32 = 300.0; // first Miller column
 fn row_y(k: usize) -> f32 {
     ROW0 + ROW_H * k as f32
 }
+
+thread_local! { static TRASHED: RefCell<String> = RefCell::default(); }
 
 fn steps() -> Vec<(&'static str, Act, Check)> {
     vec![
@@ -477,6 +505,28 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             Box::new(|ui, _| expect(ui.get_mode() == 0, format!("mode {}", ui.get_mode()))),
         ),
         (
+            "right click selects the row and opens the menu",
+            Box::new(|ui, _| {
+                let p = at(LIST_X, row_y(3));
+                moved(ui, p);
+                ui.window().dispatch_event(WindowEvent::PointerPressed {
+                    position: p,
+                    button: PointerEventButton::Right,
+                });
+                ui.window().dispatch_event(WindowEvent::PointerReleased {
+                    position: p,
+                    button: PointerEventButton::Right,
+                });
+            }),
+            Box::new(|ui, _| {
+                let r = ui.get_rows();
+                expect(
+                    r.row_data(3).is_some_and(|x| x.selected),
+                    "row 3 not selected".into(),
+                )
+            }),
+        ),
+        (
             "Escape clears any overlay first",
             Box::new(|ui, _| key(ui, Key::Escape)),
             Box::new(|_, _| Ok(())),
@@ -520,6 +570,248 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             "i closes the panel",
             Box::new(|ui, _| key_text(ui, "i")),
             Box::new(|ui, _| expect(!ui.get_panel_open(), "panel open".into())),
+        ),
+        (
+            "menu: New folder",
+            Box::new(|ui, _| {
+                right(ui, LIST_X, row_y(3));
+                click(ui, 400.0, 293.0);
+            }),
+            Box::new(|_, c| expect(c.home.join("New folder").is_dir(), "no folder".into())),
+        ),
+        (
+            "menu: Show dotfiles",
+            Box::new(|ui, _| {
+                right(ui, LIST_X, row_y(3));
+                click(ui, 400.0, 453.0);
+            }),
+            Box::new(|ui, _| expect(ui.get_total() == 6, format!("total {}", ui.get_total()))),
+        ),
+        (
+            "menu: Sort by opens its submenu",
+            Box::new(|ui, _| {
+                right(ui, LIST_X, row_y(3));
+                click(ui, 400.0, 421.0);
+            }),
+            Box::new(|ui, _| {
+                shot(ui, "menu");
+                Ok(())
+            }),
+        ),
+        (
+            "menu: Sort by > Size",
+            Box::new(|ui, _| click(ui, 680.0, 459.0)),
+            Box::new(|ui, _| {
+                let c = ui.get_columns();
+                expect(
+                    c.row_data(1).is_some_and(|h| h.sorted && h.desc),
+                    "Size not sorted".into(),
+                )
+            }),
+        ),
+        (
+            "keys work again after the menu",
+            Box::new(|ui, _| ctrl(ui, "h")),
+            Box::new(|ui, _| {
+                expect(
+                    !ui.get_menu_hidden(),
+                    format!("Ctrl+H did not reach the window (total {})", ui.get_total()),
+                )
+            }),
+        ),
+        (
+            ": mkdir makes a folder",
+            Box::new(|ui, _| {
+                key_text(ui, ":");
+                type_str(ui, "mkdir zed");
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, c| {
+                expect(
+                    c.home.join("zed").is_dir() && !ui.get_cmd_open(),
+                    format!("open {}", ui.get_cmd_open()),
+                )
+            }),
+        ),
+        (
+            ": undo takes it back",
+            Box::new(|ui, _| {
+                key_text(ui, ":");
+                type_str(ui, "undo");
+                key(ui, Key::Return);
+            }),
+            Box::new(|_, c| expect(!c.home.join("zed").exists(), "zed still there".into())),
+        ),
+        (
+            ": a wrong command keeps the line open with why",
+            Box::new(|ui, _| {
+                key_text(ui, ":");
+                type_str(ui, "frob");
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_cmd_open() && ui.get_cmd_error().contains("no such command"),
+                    format!("{}", ui.get_cmd_error()),
+                )
+            }),
+        ),
+        (
+            ": Escape closes the line",
+            Box::new(|ui, _| key(ui, Key::Escape)),
+            Box::new(|ui, _| expect(!ui.get_cmd_open(), "still open".into())),
+        ),
+        (
+            ": mv renames the selection",
+            Box::new(|ui, c| {
+                let i = (0..ui.get_rows().row_count())
+                    .find(|&i| {
+                        ui.get_rows()
+                            .row_data(i)
+                            .unwrap()
+                            .cells
+                            .row_data(0)
+                            .unwrap()
+                            == "b.txt"
+                    })
+                    .unwrap();
+                let _ = c;
+                click(ui, LIST_X, row_y(i));
+                key_text(ui, ":");
+                type_str(ui, "mv bee.txt");
+                key(ui, Key::Return);
+            }),
+            Box::new(|_, c| {
+                expect(
+                    c.home.join("bee.txt").exists() && !c.home.join("b.txt").exists(),
+                    "not renamed".into(),
+                )
+            }),
+        ),
+        (
+            "? shows the keys sheet",
+            Box::new(|ui, _| key_text(ui, "?")),
+            Box::new(|ui, _| {
+                shot(ui, "keys");
+                expect(ui.get_keys_open(), "closed".into())
+            }),
+        ),
+        (
+            "Escape closes it",
+            Box::new(|ui, _| key(ui, Key::Escape)),
+            Box::new(|ui, _| expect(!ui.get_keys_open(), "open".into())),
+        ),
+        (
+            "space: quick look at the file just renamed",
+            Box::new(|ui, _| {
+                key_text(ui, " ");
+            }),
+            Box::new(|ui, _| {
+                shot(ui, "quicklook");
+                expect(
+                    ui.get_ql_open()
+                        && ui.get_ql_title() == "bee.txt"
+                        && ui.get_ql_lines().row_count() == 1,
+                    format!("{} {}", ui.get_ql_title(), ui.get_ql_lines().row_count()),
+                )
+            }),
+        ),
+        (
+            "space closes it",
+            Box::new(|ui, _| key_text(ui, " ")),
+            Box::new(|ui, _| expect(!ui.get_ql_open(), "open".into())),
+        ),
+        (
+            "j and k move like the arrows",
+            Box::new(|ui, _| {
+                key(ui, Key::Home);
+                key_text(ui, "j");
+                key_text(ui, "j");
+                key_text(ui, "k");
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_rows().row_data(1).is_some_and(|r| r.selected),
+                    "row 1 not selected".into(),
+                )
+            }),
+        ),
+        (
+            "menu: Move to Trash puts it in the desktop's Trash",
+            Box::new(|ui, _| {
+                let name = ui
+                    .get_rows()
+                    .row_data(3)
+                    .unwrap()
+                    .cells
+                    .row_data(0)
+                    .unwrap();
+                TRASHED.with(|t| *t.borrow_mut() = name.to_string());
+                right(ui, LIST_X, row_y(3));
+                click(ui, 400.0, 389.0);
+            }),
+            Box::new(|_, c| {
+                let name = TRASHED.with(|t| t.borrow().clone());
+                let bin = c.home.parent().unwrap().join("share/Trash");
+                expect(
+                    !c.home.join(&name).exists()
+                        && bin.join("files").join(&name).exists()
+                        && bin.join("info").join(format!("{name}.trashinfo")).exists(),
+                    format!("{name} not in the Trash"),
+                )
+            }),
+        ),
+        (
+            "a picture appears in the folder",
+            Box::new(|_, c| {
+                image::RgbaImage::from_pixel(600, 300, image::Rgba([196, 154, 92, 255]))
+                    .save(c.home.join("pic.png"))
+                    .unwrap();
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    (0..ui.get_rows().row_count()).any(|i| {
+                        ui.get_rows()
+                            .row_data(i)
+                            .unwrap()
+                            .cells
+                            .row_data(0)
+                            .unwrap()
+                            == "pic.png"
+                    }),
+                    "not listed".into(),
+                )
+            }),
+        ),
+        (
+            "space on a picture shows the picture",
+            Box::new(|ui, _| {
+                let i = (0..ui.get_rows().row_count())
+                    .find(|&i| {
+                        ui.get_rows()
+                            .row_data(i)
+                            .unwrap()
+                            .cells
+                            .row_data(0)
+                            .unwrap()
+                            == "pic.png"
+                    })
+                    .unwrap();
+                click(ui, LIST_X, row_y(i));
+                key_text(ui, " ");
+            }),
+            Box::new(|ui, _| {
+                shot(ui, "picture");
+                expect(
+                    ui.get_ql_has_picture() && ui.get_ql_sub().contains("600×300"),
+                    format!("{}", ui.get_ql_sub()),
+                )
+            }),
+        ),
+        (
+            "space closes the picture",
+            Box::new(|ui, _| key_text(ui, " ")),
+            Box::new(|ui, _| expect(!ui.get_ql_open(), "open".into())),
         ),
         (
             "open the big folder by typing it",
@@ -584,6 +876,7 @@ fn main() {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", tmp.path().join("cfg"));
         std::env::set_var("XDG_STATE_HOME", tmp.path().join("state"));
+        std::env::set_var("XDG_DATA_HOME", tmp.path().join("share"));
         std::env::set_var("HOME", tmp.path().join("home"));
     }
     let home = tmp.path().join("home");

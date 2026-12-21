@@ -306,3 +306,36 @@ fn fnmatch_like_python() {
     assert!(!fnmatch("b", "b[0-9]"));
     assert!(fnmatch("x[y", "x[y"));
 }
+
+#[test]
+fn the_watcher_runs_on_a_change_again_once_settled_and_hourly() {
+    let t = setup();
+    t.store.save(&[t.rule()]).unwrap();
+    let mut w = Watcher::default();
+    // First look: the folder is new to it, so the rules run.
+    t.file("a.pdf", "x");
+    let (done, _) = w.tick(&t.store, 1000.0, -1.0).expect("first look runs");
+    assert_eq!(done.len(), 1);
+    // Nothing changed since (the move did touch the folder: one more run).
+    let _ = w.tick(&t.store, 1001.0, -1.0);
+    assert!(
+        w.tick(&t.store, 1002.0, -1.0).is_none(),
+        "quiet folder, too early"
+    );
+    // A new file changes the folder's mtime.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    t.file("b.pdf", "x");
+    assert_eq!(w.tick(&t.store, 1003.0, -1.0).expect("change").0.len(), 1);
+    let _ = w.tick(&t.store, 1004.0, -1.0);
+    // The second look after settling, then the hourly one.
+    assert!(
+        w.tick(&t.store, 1004.0 + SETTLE + 2.0, -1.0).is_some(),
+        "settle recheck"
+    );
+    assert!(w.tick(&t.store, 1004.0 + SETTLE + 3.0, -1.0).is_none());
+    assert!(
+        w.tick(&t.store, 1004.0 + SETTLE + 2.0 + 3600.0, -1.0)
+            .is_some(),
+        "hourly"
+    );
+}

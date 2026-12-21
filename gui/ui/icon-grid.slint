@@ -14,6 +14,7 @@ export component IconGrid inherits Rectangle {
     callback scrolled(int);
     callback activate(int);
     callback select(int);
+    callback context(length, length);
     background: Theme.bg;
     clip: true;
     TouchArea { scroll-event(e) => { scrolled(e.delta-y < 0 ? first + per-row * 2 : first - per-row * 2); accept } }
@@ -35,6 +36,7 @@ export component IconGrid inherits Rectangle {
         }
         t := TouchArea {
             clicked => { select(first + k); }
+            pointer-event(e) => { if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { select(first + k); context(parent.x + self.mouse-x, parent.y + self.mouse-y); } }
             double-clicked => { activate(first + k); }
             scroll-event(e) => { scrolled(e.delta-y < 0 ? first + per-row * 2 : first - per-row * 2); accept }
         }
