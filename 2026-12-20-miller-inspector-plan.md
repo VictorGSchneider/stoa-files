@@ -57,3 +57,10 @@ Port of `stoa_sift/core.py`: `Rule` (serde, same JSON), `check`, `sentence`,
   sentences and the plan preview (file → target or why not); "Run" with the
   moves listed and "Undo" per move.
 - ui_sim: toggle panel, select file shows signature, Measure fills the map.
+
+## Task 6: Context menu (right click, Slint `ContextMenuArea`)
+On the empty area of a column/list: New folder, New tab, Find here, Open
+terminal here, Measure sizes, Copy path, Sort by Name/Size/Date/Kind (current
+marked), Show/Hide dotfiles. On an item: Open, Open with terminal here, Copy
+path, Rename, Move to Trash, Measure (folders). Seen in Phosphor (print sent by
+Vick on 2026-12-20).
