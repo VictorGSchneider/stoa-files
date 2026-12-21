@@ -16,13 +16,31 @@ pub type TabId = u32;
 const BATCH: usize = 500;
 
 pub enum Command {
-    OpenDir { tab: TabId, path: PathBuf },
-    Refresh { tab: TabId },
-    CloseTab { tab: TabId },
-    SetView { tab: TabId, view: ViewConfig },
-    ApplyToSubfolders { tab: TabId },
-    Open { path: PathBuf },
-    OpenTerminal { dir: PathBuf },
+    OpenDir {
+        tab: TabId,
+        path: PathBuf,
+    },
+    Refresh {
+        tab: TabId,
+    },
+    CloseTab {
+        tab: TabId,
+    },
+    /// The view of `path`: the folder shown when the user changed it, which
+    /// may no longer be the tab's latest path.
+    SetView {
+        path: PathBuf,
+        view: ViewConfig,
+    },
+    ApplyToSubfolders {
+        tab: TabId,
+    },
+    Open {
+        path: PathBuf,
+    },
+    OpenTerminal {
+        dir: PathBuf,
+    },
 }
 
 #[derive(Debug)]
@@ -165,10 +183,8 @@ fn run(store: ViewStore, cfg: Config, rx: Receiver<Command>, out: Sender<Event>)
                     t.release();
                 }
             }
-            Command::SetView { tab, view } => {
-                if let Some(t) = tabs.get(&tab) {
-                    let _ = wtx.send(Write::View(t.path.clone(), view));
-                }
+            Command::SetView { path, view } => {
+                let _ = wtx.send(Write::View(path, view));
             }
             Command::ApplyToSubfolders { tab } => {
                 if let Some(t) = tabs.get(&tab) {

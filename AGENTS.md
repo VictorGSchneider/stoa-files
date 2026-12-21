@@ -19,6 +19,12 @@ Cargo workspace: `core/` (`files-core`: entries, listing, columns, MIME, users, 
 
 writes list, icons, columns picker, palette, phosphor, two tabs and end-of-100k PNGs. The sidebar reads the machine's real mounts, so check the PNGs before publishing any.
 
+Real mouse and keyboard input (clicks, double-clicks, drags, wheel, shortcuts) is driven by
+
+    SLINT_BACKEND=headless cargo run -p stoa-files --example ui_sim --features slint/mcp
+
+which prints one line per gesture and exits 1 if any fails. Run it after any UI change: the snapshots call the code directly and miss broken gestures.
+
 ## Performance gate
 
 `docs/performance.md` has the targets, the latest numbers and the commands (`examples/measure.rs`, `scripts/size-check.sh`). A change that misses a target is reported, never accepted by loosening it.

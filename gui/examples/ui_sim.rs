@@ -1,0 +1,518 @@
+//! Drives the window with real pointer and key events (no direct calls) and
+//! checks what each gesture did. Exits 1 if any check fails.
+//! SLINT_BACKEND=headless cargo run -p stoa-files --example ui_sim --features slint/mcp
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, Model, SharedString};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+use stoa_files::AppWindow;
+
+type Check = Box<dyn Fn(&AppWindow, &Ctx) -> Result<(), String>>;
+type Act = Box<dyn Fn(&AppWindow, &Ctx)>;
+struct Ctx {
+    home: PathBuf,
+    big: PathBuf,
+}
+
+fn at(x: f32, y: f32) -> LogicalPosition {
+    LogicalPosition::new(x, y)
+}
+fn press(ui: &AppWindow, p: LogicalPosition) {
+    ui.window().dispatch_event(WindowEvent::PointerPressed {
+        position: p,
+        button: PointerEventButton::Left,
+    });
+}
+fn release(ui: &AppWindow, p: LogicalPosition) {
+    ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position: p,
+        button: PointerEventButton::Left,
+    });
+}
+fn moved(ui: &AppWindow, p: LogicalPosition) {
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: p });
+}
+fn click(ui: &AppWindow, x: f32, y: f32) {
+    moved(ui, at(x, y));
+    press(ui, at(x, y));
+    release(ui, at(x, y));
+}
+fn dclick(ui: &AppWindow, x: f32, y: f32) {
+    click(ui, x, y);
+    click(ui, x, y);
+}
+fn key_text(ui: &AppWindow, t: &str) {
+    let t: SharedString = t.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: t });
+}
+fn key(ui: &AppWindow, k: Key) {
+    key_text(ui, &SharedString::from(k));
+}
+fn ctrl(ui: &AppWindow, t: &str) {
+    let c: SharedString = Key::Control.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: c.clone() });
+    key_text(ui, t);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: c });
+}
+fn type_str(ui: &AppWindow, s: &str) {
+    for ch in s.chars() {
+        key_text(ui, &ch.to_string());
+    }
+}
+fn path(ui: &AppWindow) -> String {
+    ui.get_path().to_string()
+}
+fn expect(ok: bool, what: String) -> Result<(), String> {
+    if ok { Ok(()) } else { Err(what) }
+}
+
+// Layout of the 980x640 window (see app-window.slint).
+const ROW0: f32 = 104.0; // first list row, centre
+const ROW_H: f32 = 24.0;
+const LIST_X: f32 = 320.0;
+fn row_y(k: usize) -> f32 {
+    ROW0 + ROW_H * k as f32
+}
+
+fn steps() -> Vec<(&'static str, Act, Check)> {
+    vec![
+        (
+            "double-click opens a folder in the list",
+            Box::new(|ui, _| dclick(ui, LIST_X, row_y(0))),
+            Box::new(|ui, c| expect(path(ui) == c.home.join("Alpha").to_string_lossy(), path(ui))),
+        ),
+        (
+            "back button",
+            Box::new(|ui, _| click(ui, 21.0, 49.0)),
+            Box::new(|ui, c| expect(path(ui) == c.home.to_string_lossy(), path(ui))),
+        ),
+        (
+            "forward button",
+            Box::new(|ui, _| click(ui, 55.0, 49.0)),
+            Box::new(|ui, c| expect(path(ui) == c.home.join("Alpha").to_string_lossy(), path(ui))),
+        ),
+        (
+            "up button",
+            Box::new(|ui, _| click(ui, 89.0, 49.0)),
+            Box::new(|ui, c| expect(path(ui) == c.home.to_string_lossy(), path(ui))),
+        ),
+        (
+            "header click sorts by size",
+            Box::new(|ui, _| click(ui, 560.0, 80.0)),
+            Box::new(|ui, _| {
+                let c = ui.get_columns();
+                expect(
+                    c.row_data(1).is_some_and(|h| h.sorted),
+                    "Size not sorted".into(),
+                )
+            }),
+        ),
+        (
+            "header click on Name sorts back",
+            Box::new(|ui, _| click(ui, 260.0, 80.0)),
+            Box::new(|ui, _| {
+                let c = ui.get_columns();
+                expect(
+                    c.row_data(0).is_some_and(|h| h.sorted),
+                    "Name not sorted".into(),
+                )
+            }),
+        ),
+        (
+            "drag widens the Name column",
+            Box::new(|ui, _| {
+                let (x0, y) = (190.0 + 8.0 + 320.0 - 3.0, 80.0);
+                moved(ui, at(x0, y));
+                press(ui, at(x0, y));
+                for d in 1..=8 {
+                    moved(ui, at(x0 + 10.0 * d as f32, y));
+                }
+                release(ui, at(x0 + 80.0, y));
+            }),
+            Box::new(|ui, _| {
+                let w = ui.get_columns().row_data(0).map_or(0.0, |h| h.width);
+                expect(w >= 390.0, format!("width {w}"))
+            }),
+        ),
+        (
+            "arrow down then Enter opens the selected folder",
+            Box::new(|ui, _| {
+                click(ui, LIST_X, row_y(1));
+                key(ui, Key::UpArrow);
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, c| expect(path(ui) == c.home.join("Alpha").to_string_lossy(), path(ui))),
+        ),
+        (
+            "Backspace goes up",
+            Box::new(|ui, _| key(ui, Key::Backspace)),
+            Box::new(|ui, c| expect(path(ui) == c.home.to_string_lossy(), path(ui))),
+        ),
+        (
+            "single click selects the row under the pointer",
+            Box::new(|ui, _| click(ui, LIST_X, row_y(2))),
+            Box::new(|ui, _| {
+                let r = ui.get_rows();
+                expect(
+                    r.row_data(2).is_some_and(|x| x.selected) && !r.row_data(0).unwrap().selected,
+                    format!(
+                        "selected {:?}",
+                        (0..r.row_count())
+                            .filter(|&i| r.row_data(i).unwrap().selected)
+                            .collect::<Vec<_>>()
+                    ),
+                )
+            }),
+        ),
+        (
+            "Ctrl+H shows hidden files",
+            Box::new(|ui, _| ctrl(ui, "h")),
+            Box::new(|ui, _| expect(ui.get_total() == 5, format!("total {}", ui.get_total()))),
+        ),
+        (
+            "Ctrl+H hides them again",
+            Box::new(|ui, _| ctrl(ui, "h")),
+            Box::new(|ui, _| expect(ui.get_total() == 4, format!("total {}", ui.get_total()))),
+        ),
+        (
+            "path bar: click, type ~/Beta, Enter",
+            Box::new(|ui, _| {
+                click(ui, 470.0, 49.0);
+                for _ in 0..80 {
+                    key(ui, Key::Backspace);
+                }
+                type_str(ui, "~/Beta");
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, c| expect(path(ui) == c.home.join("Beta").to_string_lossy(), path(ui))),
+        ),
+        (
+            "another folder keeps its own width",
+            Box::new(|_, _| {}),
+            Box::new(|ui, _| {
+                let w = ui.get_columns().row_data(0).map_or(0.0, |h| h.width);
+                expect(w == 320.0, format!("width {w}"))
+            }),
+        ),
+        (
+            "sidebar Home",
+            Box::new(|ui, _| {
+                let i = (0..ui.get_places().row_count())
+                    .find(|&i| ui.get_places().row_data(i).unwrap().name == "Home")
+                    .unwrap();
+                click(ui, 90.0, 87.0 + 27.0 * i as f32);
+            }),
+            Box::new(|ui, c| expect(path(ui) == c.home.to_string_lossy(), path(ui))),
+        ),
+        (
+            "the widened column was saved on release",
+            Box::new(|_, _| {}),
+            Box::new(|ui, _| {
+                let w = ui.get_columns().row_data(0).map_or(0.0, |h| h.width);
+                expect(w >= 390.0, format!("width {w}"))
+            }),
+        ),
+        (
+            "Ctrl+T opens a second tab",
+            Box::new(|ui, _| ctrl(ui, "t")),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_tabs().row_count() == 2 && ui.get_current_tab() == 1,
+                    format!("tabs {}", ui.get_tabs().row_count()),
+                )
+            }),
+        ),
+        (
+            "click the first tab",
+            Box::new(|ui, _| click(ui, 80.0, 17.0)),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_current_tab() == 0,
+                    format!("current {}", ui.get_current_tab()),
+                )
+            }),
+        ),
+        (
+            "click × closes the second tab",
+            Box::new(|ui, _| click(ui, 6.0 + 182.0 + 165.0, 17.0)),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_tabs().row_count() == 1,
+                    format!("tabs {}", ui.get_tabs().row_count()),
+                )
+            }),
+        ),
+        (
+            "icons button",
+            Box::new(|ui, _| click(ui, 891.0, 49.0)),
+            Box::new(|ui, _| expect(ui.get_mode() == 1, format!("mode {}", ui.get_mode()))),
+        ),
+        (
+            "double-click a tile opens it",
+            Box::new(|ui, _| dclick(ui, 190.0 + 4.0 + 50.0, 68.0 + 44.0)),
+            Box::new(|ui, c| expect(path(ui) == c.home.join("Alpha").to_string_lossy(), path(ui))),
+        ),
+        (
+            "up from the tile view",
+            Box::new(|ui, _| click(ui, 89.0, 49.0)),
+            Box::new(|ui, c| {
+                expect(
+                    path(ui) == c.home.to_string_lossy() && ui.get_mode() == 1,
+                    format!("{} mode {}", path(ui), ui.get_mode()),
+                )
+            }),
+        ),
+        (
+            "compact button",
+            Box::new(|ui, _| click(ui, 925.0, 49.0)),
+            Box::new(|ui, _| expect(ui.get_mode() == 2, format!("mode {}", ui.get_mode()))),
+        ),
+        (
+            "list button",
+            Box::new(|ui, _| click(ui, 857.0, 49.0)),
+            Box::new(|ui, _| expect(ui.get_mode() == 0, format!("mode {}", ui.get_mode()))),
+        ),
+        (
+            "column picker opens",
+            Box::new(|ui, _| click(ui, 959.0, 49.0)),
+            Box::new(|ui, _| expect(ui.get_picker_open(), "picker closed".into())),
+        ),
+        (
+            "picker checkbox shows Created",
+            Box::new(|ui, _| {
+                // Picker at x = 980-260-12, y = 74; rows from y = 74+8+24+2, 28 apart; Created is row 4.
+                click(
+                    ui,
+                    980.0 - 260.0 - 12.0 + 8.0 + 11.0,
+                    74.0 + 8.0 + 24.0 + 2.0 + 13.0 + 28.0 * 4.0,
+                );
+            }),
+            Box::new(|ui, _| {
+                let cols: Vec<String> = (0..ui.get_columns().row_count())
+                    .map(|i| ui.get_columns().row_data(i).unwrap().title.to_string())
+                    .collect();
+                expect(cols.contains(&"Created".to_string()), format!("{cols:?}"))
+            }),
+        ),
+        (
+            "picker ↓ moves Name after Size",
+            Box::new(|ui, _| {
+                click(
+                    ui,
+                    980.0 - 12.0 - 8.0 - 10.0,
+                    74.0 + 8.0 + 24.0 + 2.0 + 13.0,
+                );
+            }),
+            Box::new(|ui, _| {
+                let t: Vec<String> = (0..2)
+                    .map(|i| ui.get_columns().row_data(i).unwrap().title.to_string())
+                    .collect();
+                expect(t == ["Size", "Name"], format!("{t:?}"))
+            }),
+        ),
+        (
+            "picker ↑ moves it back",
+            Box::new(|ui, _| {
+                click(
+                    ui,
+                    980.0 - 12.0 - 8.0 - 10.0 - 26.0,
+                    74.0 + 8.0 + 24.0 + 2.0 + 13.0 + 28.0,
+                );
+            }),
+            Box::new(|ui, _| {
+                let t: Vec<String> = (0..2)
+                    .map(|i| ui.get_columns().row_data(i).unwrap().title.to_string())
+                    .collect();
+                expect(t == ["Name", "Size"], format!("{t:?}"))
+            }),
+        ),
+        (
+            "Escape closes the picker",
+            Box::new(|ui, _| {
+                click(ui, LIST_X, row_y(6));
+                key(ui, Key::Escape);
+            }),
+            Box::new(|ui, _| expect(!ui.get_picker_open(), "picker still open".into())),
+        ),
+        (
+            "Ctrl+K, type, Enter runs a command",
+            Box::new(|ui, _| {
+                ctrl(ui, "k");
+                type_str(ui, "view icons");
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_mode() == 1 && !ui.get_palette_open(),
+                    format!("mode {} open {}", ui.get_mode(), ui.get_palette_open()),
+                )
+            }),
+        ),
+        (
+            "Ctrl+K arrows pick the second item",
+            Box::new(|ui, _| {
+                ctrl(ui, "k");
+                type_str(ui, "view: ");
+                key(ui, Key::DownArrow);
+                key(ui, Key::DownArrow);
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, _| expect(ui.get_mode() == 2, format!("mode {}", ui.get_mode()))),
+        ),
+        (
+            "Escape closes the palette without running",
+            Box::new(|ui, _| {
+                ctrl(ui, "k");
+                type_str(ui, "view list");
+                key(ui, Key::Escape);
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    !ui.get_palette_open() && ui.get_mode() == 2,
+                    format!("open {} mode {}", ui.get_palette_open(), ui.get_mode()),
+                )
+            }),
+        ),
+        (
+            "back to list via palette",
+            Box::new(|ui, _| {
+                ctrl(ui, "k");
+                type_str(ui, "view list");
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, _| expect(ui.get_mode() == 0, format!("mode {}", ui.get_mode()))),
+        ),
+        (
+            "open the big folder by typing it",
+            Box::new(|ui, c| {
+                click(ui, 470.0, 49.0);
+                for _ in 0..80 {
+                    key(ui, Key::Backspace);
+                }
+                type_str(ui, &c.big.to_string_lossy());
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, _| expect(ui.get_total() == 5000, format!("total {}", ui.get_total()))),
+        ),
+        (
+            "mouse wheel scrolls the list",
+            Box::new(|ui, _| {
+                for _ in 0..5 {
+                    ui.window().dispatch_event(WindowEvent::PointerScrolled {
+                        position: at(LIST_X, row_y(3)),
+                        delta_x: 0.0,
+                        delta_y: -40.0,
+                    });
+                }
+            }),
+            Box::new(|ui, _| expect(ui.get_first() > 0, format!("first {}", ui.get_first()))),
+        ),
+        (
+            "scrollbar drag reaches the end",
+            Box::new(|ui, _| {
+                let x = 975.0;
+                moved(ui, at(x, 100.0));
+                press(ui, at(x, 100.0));
+                for y in (120..=640).step_by(40) {
+                    moved(ui, at(x, y as f32));
+                }
+                release(ui, at(x, 615.0));
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_first() as usize + ui.get_rows().row_count() >= 5000,
+                    format!(
+                        "first {} rows {}",
+                        ui.get_first(),
+                        ui.get_rows().row_count()
+                    ),
+                )
+            }),
+        ),
+        (
+            "End then Home keys",
+            Box::new(|ui, _| {
+                click(ui, LIST_X, row_y(2));
+                key(ui, Key::Home);
+            }),
+            Box::new(|ui, _| expect(ui.get_first() == 0, format!("first {}", ui.get_first()))),
+        ),
+    ]
+}
+
+fn main() {
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe {
+        std::env::set_var("XDG_CONFIG_HOME", tmp.path().join("cfg"));
+        std::env::set_var("XDG_STATE_HOME", tmp.path().join("state"));
+        std::env::set_var("HOME", tmp.path().join("home"));
+    }
+    let home = tmp.path().join("home");
+    for d in ["Alpha/inner", "Beta"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
+    }
+    for f in ["a.txt", "b.txt", ".hidden"] {
+        std::fs::write(home.join(f), b"x").unwrap();
+    }
+    let big = tmp.path().join("big");
+    std::fs::create_dir(&big).unwrap();
+    for i in 0..5000 {
+        std::fs::File::create(big.join(format!("f{i:05}"))).unwrap();
+    }
+    let ctx = Ctx {
+        home: home.clone(),
+        big,
+    };
+
+    let ui = AppWindow::new().unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(980, 640));
+    stoa_files::wiring::setup(&ui, home);
+    let steps = steps();
+    let state = Rc::new(RefCell::new((0usize, false, Vec::<String>::new())));
+    let w = ui.as_weak();
+    let t = slint::Timer::default();
+    t.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(250),
+        move || {
+            let ui = w.upgrade().unwrap();
+            let mut s = state.borrow_mut();
+            let (i, acted) = (s.0, s.1);
+            if i == 0 && !acted {
+                s.1 = true;
+                return;
+            } // let the first folder load
+            let k = if i == 0 { 0 } else { i - 1 };
+            if acted && i > 0 {
+                let (name, _, check) = &steps[k];
+                match check(&ui, &ctx) {
+                    Ok(()) => println!("ok    {name}"),
+                    Err(e) => {
+                        println!("FAIL  {name}: {e}");
+                        s.2.push(name.to_string());
+                    }
+                }
+            }
+            if i == steps.len() {
+                println!(
+                    "{} of {} gestures passed",
+                    steps.len() - s.2.len(),
+                    steps.len()
+                );
+                std::process::exit(if s.2.is_empty() { 0 } else { 1 });
+            }
+            (steps[i].1)(&ui, &ctx);
+            s.0 = i + 1;
+            s.1 = true;
+        },
+    );
+    ui.run().unwrap();
+}

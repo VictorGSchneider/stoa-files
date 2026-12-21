@@ -43,8 +43,31 @@ struct App {
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
+thread_local! { static LATER: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) }; }
+
 fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
-    APP.with(|a| a.borrow_mut().as_mut().map(f))
+    let r = APP.with(|a| a.borrow_mut().as_mut().map(f));
+    // UI functions can fire callbacks that need the App again: they run
+    // only after the borrow above is released.
+    loop {
+        let next = LATER.with(|l| l.borrow_mut().drain(..).collect::<Vec<_>>());
+        if next.is_empty() {
+            break r;
+        }
+        next.into_iter().for_each(|f| f());
+    }
+}
+
+/// Runs `f` on the window once the App is no longer borrowed.
+fn later(ui: &AppWindow, f: impl FnOnce(&AppWindow) + 'static) {
+    let w = ui.as_weak();
+    LATER.with(|l| {
+        l.borrow_mut().push(Box::new(move || {
+            if let Some(ui) = w.upgrade() {
+                f(&ui)
+            }
+        }))
+    });
 }
 
 pub fn title(id: ColumnId) -> &'static str {
@@ -112,8 +135,8 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     });
     ui.on_resize_done(|| {
         with(|a| {
-            let (id, v) = (a.id(), a.tab().view.clone());
-            a.engine.send(Command::SetView { tab: id, view: v });
+            let (path, view) = (a.tab().cur.clone(), a.tab().view.clone());
+            a.engine.send(Command::SetView { path, view });
         });
     });
     ui.on_new_tab(|| {
@@ -193,7 +216,11 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
 
 /// Updates a model in place. Replacing it would destroy and recreate every
 /// element, which loses hover, presses and double-clicks in progress.
-fn sync<T: Clone + PartialEq + 'static>(model: ModelRc<T>, set: impl FnOnce(ModelRc<T>), new: Vec<T>) {
+fn sync<T: Clone + PartialEq + 'static>(
+    model: ModelRc<T>,
+    set: impl FnOnce(ModelRc<T>),
+    new: Vec<T>,
+) {
     use slint::Model;
     let Some(vm) = model.as_any().downcast_ref::<VecModel<T>>() else {
         set(ModelRc::new(VecModel::from(new)));
@@ -285,9 +312,9 @@ impl App {
     }
 
     fn set_view(&mut self, v: files_core::view::ViewConfig) {
-        let id = self.id();
         self.tab_mut().set_view(v.clone());
-        self.engine.send(Command::SetView { tab: id, view: v });
+        let path = self.tab().cur.clone();
+        self.engine.send(Command::SetView { path, view: v });
         self.refresh();
     }
 
@@ -356,7 +383,7 @@ impl App {
             return;
         };
         if let Some(ui) = self.ui.upgrade() {
-            ui.invoke_close_overlays();
+            later(&ui, |ui| ui.invoke_close_overlays());
         }
         let id = self.id();
         match action {
@@ -434,11 +461,11 @@ impl App {
             self.up();
         } else if is(Key::Escape) {
             if let Some(ui) = self.ui.upgrade() {
-                ui.invoke_close_overlays();
+                later(&ui, |ui| ui.invoke_close_overlays());
             }
         } else if ctrl && text.eq_ignore_ascii_case("k") {
             if let Some(ui) = self.ui.upgrade() {
-                ui.invoke_open_palette();
+                later(&ui, |ui| ui.invoke_open_palette());
             }
         } else if is(Key::UpArrow) {
             self.select_move(-(self.per_row as isize));
@@ -467,7 +494,7 @@ impl App {
             self.close_tab(self.current);
         } else if ctrl && text.eq_ignore_ascii_case("l") {
             if let Some(ui) = self.ui.upgrade() {
-                ui.invoke_edit_path();
+                later(&ui, |ui| ui.invoke_edit_path());
             }
         } else if ctrl && text.eq_ignore_ascii_case("h") {
             let mut v = self.tab().view.clone();
@@ -595,6 +622,10 @@ impl App {
                 visible: c.visible,
             })
             .collect();
-        sync(ui.get_column_choices(), |m| ui.set_column_choices(m), choices);
+        sync(
+            ui.get_column_choices(),
+            |m| ui.set_column_choices(m),
+            choices,
+        );
     }
 }

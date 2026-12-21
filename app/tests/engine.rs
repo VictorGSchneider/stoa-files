@@ -229,3 +229,44 @@ fn expand_path_input() {
         std::path::PathBuf::from("/abs")
     );
 }
+
+#[test]
+fn view_set_during_navigation_stays_with_its_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let (a, b) = (t.path().join("a"), t.path().join("b"));
+    std::fs::create_dir(&a).unwrap();
+    std::fs::create_dir(&b).unwrap();
+    let (e, rx) = start(t.path());
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: a.clone(),
+    });
+    until(&rx, |e| matches!(e, Event::DirDone { .. }));
+    // The user leaves `a` and, before `b` shows up, changes the view they still see.
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: b.clone(),
+    });
+    let v = files_core::view::ViewConfig {
+        mode: files_core::view::ViewMode::Compact,
+        ..Default::default()
+    };
+    e.send(Command::SetView {
+        path: a.clone(),
+        view: v,
+    });
+    until(&rx, |e| matches!(e, Event::DirDone { .. }));
+    let view_of = |p: &std::path::Path| {
+        e.send(Command::OpenDir {
+            tab: 1,
+            path: p.to_path_buf(),
+        });
+        let ev = until(&rx, |e| matches!(e, Event::DirStarted { .. }));
+        match ev.into_iter().last() {
+            Some(Event::DirStarted { view, .. }) => view.mode,
+            _ => unreachable!(),
+        }
+    };
+    assert_eq!(view_of(&b), files_core::view::ViewMode::List);
+    assert_eq!(view_of(&a), files_core::view::ViewMode::Compact);
+}
