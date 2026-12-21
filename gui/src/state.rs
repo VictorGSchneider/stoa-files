@@ -406,3 +406,60 @@ pub fn sorted_by(v: &ViewConfig, col: files_core::columns::ColumnId) -> ViewConf
     v.sort.desc = matches!(col, Size | Modified | Created | Accessed);
     v
 }
+
+/// Quick look: a folder as `ls -l` (folders first, up to 200), a file as its
+/// first look. Returns (subtitle, lines). Reads the disk: call off the UI thread.
+pub fn quick_look(path: &std::path::Path) -> (String, Vec<String>) {
+    use files_core::columns::{ColumnId, cell};
+    use files_core::entry::Entry;
+    if path.is_dir() {
+        let Ok(rd) = std::fs::read_dir(path) else {
+            return ("cannot be read".into(), vec![]);
+        };
+        let mut es: Vec<Entry> = rd
+            .flatten()
+            .take(200)
+            .map(|d| Entry::from_path(&d.path()))
+            .collect();
+        es.sort_by(|a, b| {
+            b.is_dir().cmp(&a.is_dir()).then_with(|| {
+                files_core::columns::natural_cmp(&a.display_name(), &b.display_name())
+            })
+        });
+        let lines = es
+            .iter()
+            .map(|e| {
+                let mode = crate::inspector::mode_string(e.mode);
+                let size = if e.is_dir() {
+                    "-".to_string()
+                } else {
+                    short_size(e.size)
+                };
+                let name = if e.is_dir() {
+                    format!("{}/", e.display_name())
+                } else {
+                    e.display_name()
+                };
+                format!(
+                    "{}  {:>6}  {}  {}",
+                    &mode[..10],
+                    size,
+                    cell(ColumnId::Modified, e),
+                    name
+                )
+            })
+            .collect();
+        return (format!("{} items", es.len()), lines);
+    }
+    match files_core::inspect::inspect_file(path) {
+        Ok(r) => (
+            format!(
+                "{} · {}",
+                if r.text { "text" } else { r.signature.as_str() },
+                short_size(std::fs::metadata(path).map_or(0, |m| m.len()))
+            ),
+            r.look,
+        ),
+        Err(e) => (e.to_string(), vec![]),
+    }
+}

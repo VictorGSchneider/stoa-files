@@ -74,9 +74,10 @@ fn right(ui: &AppWindow, x: f32, y: f32) {
         button: PointerEventButton::Right,
     });
 }
-/// Saves the window to $SIM_SHOT, for a person to look at.
-fn shot(ui: &AppWindow) {
+/// Saves the window as $SIM_SHOT/<name>.png, for a person to look at.
+fn shot(ui: &AppWindow, name: &str) {
     if let Ok(d) = std::env::var("SIM_SHOT") {
+        let d = std::path::Path::new(&d).join(format!("{name}.png"));
         let img = ui.window().take_snapshot().unwrap();
         let f = std::fs::File::create(d).unwrap();
         let mut enc = png::Encoder::new(f, img.width(), img.height());
@@ -516,16 +517,6 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                 });
             }),
             Box::new(|ui, _| {
-                if let Ok(d) = std::env::var("SIM_SHOT") {
-                    let img = ui.window().take_snapshot().unwrap();
-                    let f = std::fs::File::create(d).unwrap();
-                    let mut enc = png::Encoder::new(f, img.width(), img.height());
-                    enc.set_color(png::ColorType::Rgba);
-                    enc.write_header()
-                        .unwrap()
-                        .write_image_data(img.as_bytes())
-                        .unwrap();
-                }
                 let r = ui.get_rows();
                 expect(
                     r.row_data(3).is_some_and(|x| x.selected),
@@ -601,7 +592,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                 click(ui, 400.0, 421.0);
             }),
             Box::new(|ui, _| {
-                shot(ui);
+                shot(ui, "menu");
                 Ok(())
             }),
         ),
@@ -619,7 +610,141 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         (
             "keys work again after the menu",
             Box::new(|ui, _| ctrl(ui, "h")),
-            Box::new(|ui, _| expect(ui.get_total() == 5, format!("total {}", ui.get_total()))),
+            Box::new(|ui, _| {
+                expect(
+                    !ui.get_menu_hidden(),
+                    format!("Ctrl+H did not reach the window (total {})", ui.get_total()),
+                )
+            }),
+        ),
+        (
+            ": mkdir makes a folder",
+            Box::new(|ui, _| {
+                key_text(ui, ":");
+                type_str(ui, "mkdir zed");
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, c| {
+                expect(
+                    c.home.join("zed").is_dir() && !ui.get_cmd_open(),
+                    format!("open {}", ui.get_cmd_open()),
+                )
+            }),
+        ),
+        (
+            ": undo takes it back",
+            Box::new(|ui, _| {
+                key_text(ui, ":");
+                type_str(ui, "undo");
+                key(ui, Key::Return);
+            }),
+            Box::new(|_, c| expect(!c.home.join("zed").exists(), "zed still there".into())),
+        ),
+        (
+            ": a wrong command keeps the line open with why",
+            Box::new(|ui, _| {
+                key_text(ui, ":");
+                type_str(ui, "frob");
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_cmd_open() && ui.get_cmd_error().contains("no such command"),
+                    format!("{}", ui.get_cmd_error()),
+                )
+            }),
+        ),
+        (
+            ": Escape closes the line",
+            Box::new(|ui, _| key(ui, Key::Escape)),
+            Box::new(|ui, _| expect(!ui.get_cmd_open(), "still open".into())),
+        ),
+        (
+            ": mv renames the selection",
+            Box::new(|ui, c| {
+                let i = (0..ui.get_rows().row_count())
+                    .find(|&i| {
+                        ui.get_rows()
+                            .row_data(i)
+                            .unwrap()
+                            .cells
+                            .row_data(0)
+                            .unwrap()
+                            == "b.txt"
+                    })
+                    .unwrap();
+                let _ = c;
+                click(ui, LIST_X, row_y(i));
+                key_text(ui, ":");
+                type_str(ui, "mv bee.txt");
+                key(ui, Key::Return);
+            }),
+            Box::new(|_, c| {
+                expect(
+                    c.home.join("bee.txt").exists() && !c.home.join("b.txt").exists(),
+                    "not renamed".into(),
+                )
+            }),
+        ),
+        (
+            "? shows the keys sheet",
+            Box::new(|ui, _| key_text(ui, "?")),
+            Box::new(|ui, _| {
+                shot(ui, "keys");
+                expect(ui.get_keys_open(), "closed".into())
+            }),
+        ),
+        (
+            "Escape closes it",
+            Box::new(|ui, _| key(ui, Key::Escape)),
+            Box::new(|ui, _| expect(!ui.get_keys_open(), "open".into())),
+        ),
+        (
+            "space: quick look at the selected file",
+            Box::new(|ui, _| {
+                let i = (0..ui.get_rows().row_count())
+                    .find(|&i| {
+                        ui.get_rows()
+                            .row_data(i)
+                            .unwrap()
+                            .cells
+                            .row_data(0)
+                            .unwrap()
+                            == "bee.txt"
+                    })
+                    .unwrap();
+                click(ui, LIST_X, row_y(i));
+                key_text(ui, " ");
+            }),
+            Box::new(|ui, _| {
+                shot(ui, "quicklook");
+                expect(
+                    ui.get_ql_open()
+                        && ui.get_ql_title() == "bee.txt"
+                        && ui.get_ql_lines().row_count() == 1,
+                    format!("{} {}", ui.get_ql_title(), ui.get_ql_lines().row_count()),
+                )
+            }),
+        ),
+        (
+            "space closes it",
+            Box::new(|ui, _| key_text(ui, " ")),
+            Box::new(|ui, _| expect(!ui.get_ql_open(), "open".into())),
+        ),
+        (
+            "j and k move like the arrows",
+            Box::new(|ui, _| {
+                key(ui, Key::Home);
+                key_text(ui, "j");
+                key_text(ui, "j");
+                key_text(ui, "k");
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_rows().row_data(1).is_some_and(|r| r.selected),
+                    "row 1 not selected".into(),
+                )
+            }),
         ),
         (
             "open the big folder by typing it",

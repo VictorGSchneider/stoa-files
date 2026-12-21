@@ -4418,6 +4418,7 @@ dependencies = [
  "files-app",
  "files-core",
  "files-sift",
+ "libc",
  "png",
  "slint",
  "slint-build",

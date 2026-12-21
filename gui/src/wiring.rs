@@ -44,6 +44,8 @@ struct App {
     pending: u64,
     /// The right-hand panel; a RefCell so `refresh` can follow the cursor.
     panel: RefCell<crate::panel::Panel>,
+    /// What `:undo` can take back, newest last.
+    undo: Vec<crate::command::Undo>,
 }
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
@@ -126,6 +128,7 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         debounce: slint::Timer::default(),
         pending: 0,
         panel: RefCell::default(),
+        undo: vec![],
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -208,6 +211,24 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     });
     ui.on_key(|text, ctrl, alt, shift| {
         with(|a| a.key(&text, ctrl, alt, shift));
+    });
+    ui.on_cmd_edited(|s| {
+        with(|a| {
+            if let Some(ui) = a.ui.upgrade() {
+                let kv: Vec<crate::KV> = crate::command::suggest(&s)
+                    .into_iter()
+                    .map(|(k, v)| crate::KV {
+                        k: k.into(),
+                        v: v.into(),
+                    })
+                    .collect();
+                ui.set_cmd_suggest(ModelRc::new(VecModel::from(kv)));
+                ui.set_cmd_error("".into());
+            }
+        });
+    });
+    ui.on_cmd_run(|s| {
+        with(|a| a.command(&s));
     });
     ui.on_menu(|s| {
         with(|a| a.menu(&s));
@@ -642,11 +663,23 @@ impl App {
     fn key(&mut self, text: &str, ctrl: bool, alt: bool, _shift: bool) {
         let is = |k: Key| text == SharedString::from(k).as_str();
         let page = self.capacity as isize;
+        let plain = !ctrl && !alt;
         if self.tab().view.mode == ViewMode::Columns && !ctrl && !alt && self.m_key(&is, text) {
             return;
         }
         if text == "i" && !ctrl && !alt {
             self.toggle_panel();
+            return;
+        }
+        if !ctrl && !alt && (text == ":" || text == "?" || text == " ") {
+            if let Some(ui) = self.ui.upgrade() {
+                match text {
+                    ":" => later(&ui, |ui| ui.invoke_open_cmd()),
+                    "?" => ui.set_keys_open(!ui.get_keys_open()),
+                    _ if ui.get_ql_open() => ui.set_ql_open(false),
+                    _ => self.quick_look(),
+                }
+            }
             return;
         }
         if alt && is(Key::LeftArrow) {
@@ -663,13 +696,13 @@ impl App {
             if let Some(ui) = self.ui.upgrade() {
                 later(&ui, |ui| ui.invoke_open_palette());
             }
-        } else if is(Key::UpArrow) {
+        } else if is(Key::UpArrow) || (plain && text == "k") {
             self.select_move(-(self.per_row as isize));
-        } else if is(Key::DownArrow) {
+        } else if is(Key::DownArrow) || (plain && text == "j") {
             self.select_move(self.per_row as isize);
-        } else if is(Key::LeftArrow) && self.per_row > 1 {
+        } else if (is(Key::LeftArrow) || (plain && text == "h")) && self.per_row > 1 {
             self.select_move(-1);
-        } else if is(Key::RightArrow) && self.per_row > 1 {
+        } else if (is(Key::RightArrow) || (plain && text == "l")) && self.per_row > 1 {
             self.select_move(1);
         } else if is(Key::PageUp) {
             self.select_move(-page);
@@ -785,14 +818,174 @@ impl App {
             }
             _ => {}
         }
-        // The menu took the keyboard; give it back once the popup has closed.
-        let w = self.ui.clone();
-        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-            if let Some(ui) = w.upgrade() {
-                ui.invoke_close_overlays();
-            }
-        });
         self.refresh();
+    }
+
+    /// A line typed after `:`. Errors keep the line open with the message.
+    fn command(&mut self, line: &str) {
+        use crate::command::{self as c, Cmd, Undo};
+        let Some(ui) = self.ui.upgrade() else { return };
+        let sel = {
+            let t = self.tab();
+            let col = if t.view.mode == ViewMode::Columns {
+                t.col(t.focus)
+            } else {
+                t
+            };
+            col.selected_entry().map(|e| e.path.clone())
+        };
+        let here = self.shown_folder();
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let need = |s: &Option<PathBuf>| {
+            s.clone()
+                .ok_or_else(|| "select something first".to_string())
+        };
+        let r: Result<String, String> = (|| match c::parse(line)? {
+            Cmd::Cd(p) => {
+                self.go(files_app::launch::expand_input(&p, &home, &here));
+                Ok(String::new())
+            }
+            Cmd::Mkdir(n) => c::make_dir(&here, &n)
+                .map(|p| {
+                    self.undo.push(Undo::Created(p));
+                    format!("Made {n}")
+                })
+                .map_err(|e| e.to_string()),
+            Cmd::Touch(n) => c::touch(&here, &n)
+                .map(|p| {
+                    self.undo.push(Undo::Created(p));
+                    format!("Made {n}")
+                })
+                .map_err(|e| e.to_string()),
+            Cmd::Mv(n) => {
+                let from = need(&sel)?;
+                c::rename(&from, &n)
+                    .map(|to| {
+                        self.undo.push(Undo::Renamed { from, to });
+                        format!("Renamed to {n}")
+                    })
+                    .map_err(|e| e.to_string())
+            }
+            Cmd::Cp(n) => {
+                let from = need(&sel)?;
+                c::duplicate(&from, &n)
+                    .map(|p| {
+                        self.undo.push(Undo::Created(p));
+                        format!("Copied to {n}")
+                    })
+                    .map_err(|e| e.to_string())
+            }
+            Cmd::Rm => {
+                need(&sel)?;
+                self.menu("trash");
+                Ok(String::new())
+            }
+            Cmd::Open => {
+                self.panel_action("open");
+                Ok(String::new())
+            }
+            Cmd::Sort(col) => {
+                let v = crate::state::sorted_by(&self.tab().view, col);
+                self.set_view(v);
+                Ok(String::new())
+            }
+            Cmd::Hidden => {
+                self.menu("hidden");
+                Ok(String::new())
+            }
+            Cmd::Du => {
+                self.menu("measure");
+                Ok(String::new())
+            }
+            Cmd::Term => {
+                self.panel_action("term");
+                Ok(String::new())
+            }
+            Cmd::Tab(p) => {
+                let to = p.map_or(here.clone(), |p| {
+                    files_app::launch::expand_input(&p, &home, &here)
+                });
+                self.new_tab(to);
+                Ok(String::new())
+            }
+            Cmd::Undo => {
+                let u = self.undo.pop().ok_or("nothing to undo")?;
+                c::undo(&u).map(|_| "Undone".to_string()).map_err(|e| {
+                    self.undo.push(u);
+                    e.to_string()
+                })
+            }
+            Cmd::Sha(expected) => {
+                let f = need(&sel)?;
+                std::thread::spawn(move || {
+                    let msg = match files_core::inspect::sums(&f, &|| false) {
+                        Ok(s) => {
+                            let sha = s
+                                .iter()
+                                .find(|x| x.0 == "SHA-256")
+                                .map(|x| x.1.clone())
+                                .unwrap_or_default();
+                            match expected {
+                                Some(e) if e.eq_ignore_ascii_case(&sha) => {
+                                    format!("SHA-256 matches: {sha}")
+                                }
+                                Some(_) => format!("SHA-256 does NOT match: {sha}"),
+                                None => format!("SHA-256 {sha}"),
+                            }
+                        }
+                        Err(e) => format!("sha: {e}"),
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with(|a| {
+                            a.status = msg;
+                            a.refresh();
+                        })
+                        .unwrap_or(())
+                    });
+                });
+                Ok("Computing SHA-256…".into())
+            }
+        })();
+        match r {
+            Ok(msg) => {
+                if !msg.is_empty() {
+                    self.status = msg;
+                }
+                later(&ui, |ui| ui.invoke_close_overlays());
+            }
+            Err(e) => ui.set_cmd_error(e.into()),
+        }
+        self.refresh();
+    }
+
+    /// Space: an `ls -l` of a folder, or the first look at a file.
+    fn quick_look(&mut self) {
+        let Some(e) = self.panel_entry().0 else {
+            return;
+        };
+        let Some(ui) = self.ui.upgrade() else { return };
+        ui.set_ql_title(e.display_name().into());
+        ui.set_ql_sub("…".into());
+        ui.set_ql_lines(ModelRc::default());
+        ui.set_ql_open(true);
+        let path = e.path.clone();
+        std::thread::spawn(move || {
+            let (sub, lines) = crate::state::quick_look(&path);
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    if let Some(ui) = a.ui.upgrade().filter(|u| u.get_ql_open()) {
+                        ui.set_ql_sub(sub.into());
+                        ui.set_ql_lines(ModelRc::new(VecModel::from(
+                            lines
+                                .into_iter()
+                                .map(SharedString::from)
+                                .collect::<Vec<_>>(),
+                        )));
+                    }
+                })
+                .unwrap_or(())
+            });
+        });
     }
 
     fn toggle_panel(&mut self) {

@@ -1,0 +1,88 @@
+// The command line (:), the keys sheet (?) and quick look (space).
+import { Theme } from "theme.slint";
+import { KV } from "panel.slint";
+
+export component CommandLine inherits Rectangle {
+    in property <[KV]> suggestions;
+    in property <string> error;
+    callback edited(string);
+    callback run(string);
+    callback cancel();
+    public function open() { input.text = ""; input.focus(); edited(""); }
+    background: Theme.bg-dark;
+    // Suggestions grow upwards from the line.
+    Rectangle {
+        y: -self.height; height: min(suggestions.length, 14) * 22px + (suggestions.length > 0 ? 8px : 0px);
+        width: min(parent.width, 560px); background: Theme.bg-light; border-width: 1px; border-color: Theme.border;
+        for s[i] in suggestions: HorizontalLayout {
+            y: 4px + i * 22px; height: 22px; padding-left: 10px; spacing: 10px;
+            Text { width: 190px; text: s.k; color: i == 0 ? Theme.accent : Theme.fg; font-family: Theme.mono-font; font-size: 12px; vertical-alignment: center; }
+            Text { text: s.v; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 12px; vertical-alignment: center; overflow: elide; }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px; spacing: 6px;
+        Text { text: ":"; color: Theme.accent; font-family: Theme.mono-font; font-size: 13px; vertical-alignment: center; }
+        input := TextInput {
+            color: Theme.fg; font-family: Theme.mono-font; font-size: 13px; vertical-alignment: center; single-line: true;
+            edited => { edited(self.text); }
+            accepted => { run(self.text); }
+            key-pressed(e) => { if (e.text == Key.Escape) { cancel(); return accept; } reject }
+        }
+        Text { text: error; color: #b36b5a; font-family: Theme.mono-font; font-size: 12px; vertical-alignment: center; horizontal-alignment: right; }
+    }
+}
+
+component Key2 inherits HorizontalLayout {
+    in property <string> keys; in property <string> what;
+    height: 24px; spacing: 10px;
+    Text { width: 150px; text: keys; color: Theme.accent; font-family: Theme.mono-font; font-size: 12px; vertical-alignment: center; }
+    Text { width: 210px; text: what; color: Theme.fg; font-family: Theme.mono-font; font-size: 12px; vertical-alignment: center; overflow: elide; }
+}
+
+export component KeysSheet inherits Rectangle {
+    callback close();
+    width: 780px; height: 300px; background: Theme.bg-light; border-width: 1px; border-color: Theme.border; border-radius: 6px;
+    TouchArea { clicked => { close(); } }
+    VerticalLayout {
+        padding: 16px; spacing: 2px;
+        Text { text: "Keys"; color: Theme.fg; font-family: Theme.mono-font; font-size: 15px; height: 28px; }
+        HorizontalLayout { spacing: 24px;
+            VerticalLayout {
+                Key2 { keys: "↑ ↓  j k"; what: "move"; }
+                Key2 { keys: "Enter"; what: "open, or enter folder"; }
+                Key2 { keys: "Backspace  Alt+↑"; what: "up one folder"; }
+                Key2 { keys: "Alt+← Alt+→"; what: "back / forward"; }
+                Key2 { keys: ":"; what: "command line"; }
+                Key2 { keys: "Ctrl+K"; what: "command palette"; }
+                Key2 { keys: "Ctrl+L"; what: "type a path"; }
+                Key2 { keys: "Ctrl+H"; what: "show dotfiles"; }
+                Key2 { keys: "right click"; what: "menu"; }
+            }
+            VerticalLayout {
+                Key2 { keys: "→ ← l h"; what: "into / out of a column"; }
+                Key2 { keys: "space"; what: "quick look"; }
+                Key2 { keys: "i"; what: "panel: inspect, space, sift"; }
+                Key2 { keys: "Ctrl+T Ctrl+W"; what: "new tab / close tab"; }
+                Key2 { keys: "Ctrl+'"; what: "terminal here"; }
+                Key2 { keys: "Home End PgUp PgDn"; what: "jump"; }
+                Key2 { keys: "Esc"; what: "close what is open"; }
+                Key2 { keys: "?"; what: "this sheet"; }
+            }
+        }
+    }
+}
+
+export component QuickLook inherits Rectangle {
+    in property <string> title; in property <string> sub; in property <[string]> lines;
+    callback close();
+    width: min(980px, 760px); height: min(lines.length, 22) * 18px + 64px;
+    background: Theme.bg-light; border-width: 1px; border-color: Theme.border; border-radius: 6px; clip: true;
+    TouchArea { clicked => { close(); } }
+    Text { x: 14px; y: 10px; text: title; color: Theme.fg; font-family: Theme.mono-font; font-size: 14px; }
+    Text { x: parent.width - self.width - 14px; y: 12px; text: sub + "  ·  space or esc closes"; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 11px; }
+    Rectangle { y: 38px; height: 1px; background: Theme.border; }
+    for l[i] in lines: Text {
+        x: 14px; y: 46px + i * 18px; width: parent.width - 28px; text: l; color: Theme.fg; font-family: Theme.mono-font; font-size: 12px; overflow: elide;
+    }
+}

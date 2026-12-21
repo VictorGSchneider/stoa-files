@@ -3,6 +3,7 @@ import { FileList, ColumnHeader, Row } from "file-list.slint";
 import { IconGrid } from "icon-grid.slint";
 import { MillerView, MCol, MRow } from "miller.slint";
 import { Panel, PanelData, KV, TileV, Seg, PlanRow, MoveRow } from "panel.slint";
+import { CommandLine, KeysSheet, QuickLook } from "extras.slint";
 import { Sidebar, PlaceItem } from "sidebar.slint";
 import { ColumnPicker, ColumnChoice, Palette } from "overlays.slint";
 export { Theme, ColumnHeader, Row, PlaceItem, ColumnChoice }
@@ -36,6 +37,13 @@ export component AppWindow inherits Window {
     in property <bool> panel-open;
     in property <bool> menu-sel; in property <bool> menu-hidden; in property <string> menu-sort;
     callback menu(string);
+    // Close the menu and give the keyboard back first, so no key is lost.
+    function menu-pick(s: string) { cm.close(); keys.focus(); menu(s); }
+    in-out property <bool> cmd-open; in property <[KV]> cmd-suggest; in property <string> cmd-error;
+    callback cmd-edited(string); callback cmd-run(string);
+    in-out property <bool> keys-open;
+    in-out property <bool> ql-open; in property <string> ql-title; in property <string> ql-sub; in property <[string]> ql-lines;
+    public function open-cmd() { cmd-open = true; cmdline.open(); }
     in property <PanelData> panel;
     out property <length> m-col-width: miller.col-width;
     in property <int> total;
@@ -63,7 +71,7 @@ export component AppWindow inherits Window {
     callback toggle-column(int); callback move-column(int, int);
     callback palette-query(string); callback palette-run(int);
     public function open-palette() { palette-open = true; pal.open(); }
-    public function close-overlays() { palette-open = false; picker-open = false; keys.focus(); }
+    public function close-overlays() { palette-open = false; picker-open = false; cmd-open = false; keys-open = false; ql-open = false; keys.focus(); }
     changed capacity => { capacity-changed(capacity); }
 
     public function edit-path() { path-input.text = path; path-input.visible = true; path-input.focus(); path-input.select-all(); }
@@ -119,20 +127,20 @@ export component AppWindow inherits Window {
               cm := ContextMenuArea {
               enabled: false;
               Menu {
-                MenuItem { title: "Open"; enabled: menu-sel; activated => { menu("open"); } }
-                MenuItem { title: "Open terminal here"; activated => { menu("term"); } }
-                MenuItem { title: "Copy path"; activated => { menu("copy"); } }
-                MenuItem { title: "New folder"; activated => { menu("mkdir"); } }
-                MenuItem { title: "New tab"; activated => { menu("tab"); } }
-                MenuItem { title: "Measure sizes"; activated => { menu("measure"); } }
-                MenuItem { title: "Move to Trash"; enabled: menu-sel; activated => { menu("trash"); } }
+                MenuItem { title: "Open"; enabled: menu-sel; activated => { menu-pick("open"); } }
+                MenuItem { title: "Open terminal here"; activated => { menu-pick("term"); } }
+                MenuItem { title: "Copy path"; activated => { menu-pick("copy"); } }
+                MenuItem { title: "New folder"; activated => { menu-pick("mkdir"); } }
+                MenuItem { title: "New tab"; activated => { menu-pick("tab"); } }
+                MenuItem { title: "Measure sizes"; activated => { menu-pick("measure"); } }
+                MenuItem { title: "Move to Trash"; enabled: menu-sel; activated => { menu-pick("trash"); } }
                 Menu { title: "Sort by";
-                  MenuItem { title: (menu-sort == "name" ? "• " : "") + "Name"; activated => { menu("sort-name"); } }
-                  MenuItem { title: (menu-sort == "size" ? "• " : "") + "Size"; activated => { menu("sort-size"); } }
-                  MenuItem { title: (menu-sort == "date" ? "• " : "") + "Date"; activated => { menu("sort-date"); } }
-                  MenuItem { title: (menu-sort == "kind" ? "• " : "") + "Kind"; activated => { menu("sort-kind"); } }
+                  MenuItem { title: (menu-sort == "name" ? "• " : "") + "Name"; activated => { menu-pick("sort-name"); } }
+                  MenuItem { title: (menu-sort == "size" ? "• " : "") + "Size"; activated => { menu-pick("sort-size"); } }
+                  MenuItem { title: (menu-sort == "date" ? "• " : "") + "Date"; activated => { menu-pick("sort-date"); } }
+                  MenuItem { title: (menu-sort == "kind" ? "• " : "") + "Kind"; activated => { menu-pick("sort-kind"); } }
                 }
-                MenuItem { title: menu-hidden ? "Hide dotfiles" : "Show dotfiles"; activated => { menu("hidden"); } }
+                MenuItem { title: menu-hidden ? "Hide dotfiles" : "Show dotfiles"; activated => { menu-pick("hidden"); } }
               }
               list := FileList {
                 visible: mode == 0;
@@ -179,5 +187,14 @@ export component AppWindow inherits Window {
         x: (parent.width - self.width) / 2; y: 60px;
         items: palette-items;
         query(q) => { palette-query(q); } run(i) => { palette-run(i); } close => { close-overlays(); }
+    }
+    cmdline := CommandLine {
+        visible: cmd-open; x: 0; y: parent.height - 24px; width: parent.width; height: 24px;
+        suggestions: cmd-suggest; error: cmd-error;
+        edited(s) => { cmd-edited(s); } run(s) => { cmd-run(s); } cancel => { close-overlays(); }
+    }
+    if keys-open: KeysSheet { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; close => { close-overlays(); } }
+    if ql-open: QuickLook {
+        x: (parent.width - self.width) / 2; y: 90px; title: ql-title; sub: ql-sub; lines: ql-lines; close => { close-overlays(); }
     }
 }

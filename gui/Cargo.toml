@@ -12,6 +12,7 @@ files-core = { path = "../core" }
 files-app = { path = "../app" }
 slint = "1.19"
 files-sift = { version = "0.1.0", path = "../sift" }
+libc = "0.2.192"
 
 [build-dependencies]
 slint-build = "1.19"
