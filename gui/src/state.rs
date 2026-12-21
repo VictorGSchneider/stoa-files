@@ -17,6 +17,22 @@ pub struct TabState {
     /// What is selected, by path: indexes move when the folder changes.
     pub selected_path: Option<PathBuf>,
     pub error: Option<String>,
+    /// Columns view: the folders opened to the right of this one.
+    pub children: Vec<Column>,
+    /// The column with the keyboard: 0 is this tab's own folder.
+    pub focus: usize,
+}
+
+pub struct Column {
+    pub id: files_app::engine::TabId,
+    pub tab: TabState,
+}
+
+/// What a cursor move in the columns view asks of the engine.
+#[derive(Debug, Default, PartialEq)]
+pub struct CursorMove {
+    pub closed: Vec<files_app::engine::TabId>,
+    pub open: Option<PathBuf>,
 }
 
 impl TabState {
@@ -33,6 +49,8 @@ impl TabState {
             selected: None,
             selected_path: None,
             error: None,
+            children: vec![],
+            focus: 0,
         }
     }
 
@@ -54,6 +72,81 @@ impl TabState {
         let to = self.fwd.pop()?;
         self.back.push(std::mem::replace(&mut self.cur, to.clone()));
         Some(to)
+    }
+
+    pub fn col(&self, k: usize) -> &TabState {
+        if k == 0 {
+            self
+        } else {
+            &self.children[k - 1].tab
+        }
+    }
+
+    pub fn col_mut(&mut self, k: usize) -> &mut TabState {
+        if k == 0 {
+            self
+        } else {
+            &mut self.children[k - 1].tab
+        }
+    }
+
+    pub fn child_mut(&mut self, id: files_app::engine::TabId) -> Option<&mut TabState> {
+        self.children
+            .iter_mut()
+            .find(|c| c.id == id)
+            .map(|c| &mut c.tab)
+    }
+
+    /// The cursor lands on row `i` of column `k`: the columns after it close,
+    /// and a folder asks to be opened next to it.
+    pub fn cursor(&mut self, k: usize, i: usize) -> CursorMove {
+        let k = k.min(self.children.len());
+        self.focus = k;
+        let col = self.col_mut(k);
+        col.select(i);
+        let open = col
+            .selected_entry()
+            .filter(|e| e.is_dir())
+            .map(|e| e.path.clone());
+        let closed = self.children.drain(k..).map(|c| c.id).collect();
+        CursorMove { closed, open }
+    }
+
+    pub fn open_child(&mut self, id: files_app::engine::TabId, path: PathBuf) {
+        self.children.push(Column {
+            id,
+            tab: TabState::new(path),
+        });
+    }
+
+    /// Focus moves into the column on the right, if there is one.
+    pub fn enter(&mut self) -> bool {
+        if self.focus < self.children.len() {
+            self.focus += 1;
+            if self.col(self.focus).selected.is_none() && !self.col(self.focus).rows.is_empty() {
+                self.col_mut(self.focus).select(0);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn leave(&mut self) -> bool {
+        let moved = self.focus > 0;
+        self.focus = self.focus.saturating_sub(1);
+        moved
+    }
+
+    /// A new folder: every child column goes.
+    pub fn reset_columns(&mut self) -> Vec<files_app::engine::TabId> {
+        self.focus = 0;
+        self.children.drain(..).map(|c| c.id).collect()
+    }
+
+    /// The deepest folder open: what the path bar shows in the columns view.
+    pub fn deepest(&self) -> &std::path::Path {
+        self.children.last().map_or(&self.cur, |c| &c.tab.cur)
     }
 
     pub fn select(&mut self, i: usize) {
@@ -224,4 +317,74 @@ pub fn move_column(v: &ViewConfig, i: usize, delta: i32) -> ViewConfig {
         columns: cols,
         ..v.clone()
     }
+}
+
+/// How many columns fit and how wide each is (Phosphor: about 228 px each).
+pub fn columns_fit(avail: f32) -> (usize, f32) {
+    let n = ((avail / 228.0).floor() as usize).max(1);
+    (n, avail / n as f32)
+}
+
+/// `name` cut to `max` characters in the middle, keeping the end.
+pub fn middle(name: &str, max: usize) -> String {
+    let n = name.chars().count();
+    if n <= max || max < 4 {
+        return name.into();
+    }
+    let tail = (max / 2).min(12);
+    let head = max - 1 - tail;
+    let c: Vec<char> = name.chars().collect();
+    c[..head]
+        .iter()
+        .chain(std::iter::once(&'…'))
+        .chain(&c[n - tail..])
+        .collect()
+}
+
+/// A three-letter kind, shown instead of an icon.
+pub fn tag(e: &files_core::entry::Entry) -> &'static str {
+    if e.is_dir() {
+        return "dir";
+    }
+    let name = e
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let ext = name.rsplit_once('.').map_or("", |x| x.1);
+    match ext {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "heic" | "avif" | "tiff"
+        | "ico" => "img",
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "m4v" => "vid",
+        "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" => "aud",
+        "pdf" | "doc" | "docx" | "odt" | "rtf" | "epub" | "xls" | "xlsx" | "ods" | "ppt"
+        | "pptx" | "odp" => "doc",
+        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "iso" => "arc",
+        "rs" | "py" | "c" | "h" | "cpp" | "js" | "ts" | "go" | "java" | "kt" | "dart" | "sh"
+        | "zsh" | "lua" | "slint" | "lean" => "src",
+        "txt" | "md" | "ini" | "conf" | "log" | "csv" => "txt",
+        "json" | "toml" | "yaml" | "yml" | "xml" | "sqlite" | "db" => "dat",
+        "pub" | "pem" | "key" | "crt" | "gpg" | "asc" => "key",
+        "appimage" | "deb" | "rpm" | "exe" | "msi" | "flatpakref" => "app",
+        _ => "bin",
+    }
+}
+
+/// Sizes in four characters or so: "26B", "1.7K", "217K", "3.0M".
+pub fn short_size(n: u64) -> String {
+    let mut v = n as f64;
+    if n < 1024 {
+        return format!("{n}B");
+    }
+    for unit in ["K", "M", "G", "T"] {
+        v /= 1024.0;
+        if v < 1024.0 || unit == "T" {
+            return if v < 10.0 {
+                format!("{v:.1}{unit}")
+            } else {
+                format!("{v:.0}{unit}")
+            };
+        }
+    }
+    unreachable!()
 }

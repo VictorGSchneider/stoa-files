@@ -34,6 +34,7 @@ fn main() {
     }
     for (f, n) in [
         ("notes.md", 2_300),
+        ("Documents/manual.pdf", 2_400_000),
         ("report 2026.pdf", 840_000),
         ("photo-1.jpg", 3_100_000),
         ("photo-10.jpg", 2_900_000),
@@ -41,6 +42,14 @@ fn main() {
         ("song.flac", 31_000_000),
     ] {
         std::fs::write(home.join(f), vec![0u8; n]).unwrap();
+    }
+    std::fs::create_dir_all(home.join("Documents/letters")).unwrap();
+    for f in [
+        "tax 2025.pdf",
+        "a very long file name for the middle cut.txt",
+        "budget.ods",
+    ] {
+        std::fs::write(home.join("Documents").join(f), vec![0u8; 12_000]).unwrap();
     }
     let big = tmp.path().join("big");
     std::fs::create_dir(&big).unwrap();
@@ -82,6 +91,39 @@ fn main() {
         }),
         Box::new(|ui| {
             ui.invoke_close_overlays();
+            ui.invoke_set_mode(3);
+        }),
+        Box::new(|ui| ui.invoke_m_select(0, 0)),
+        Box::new(|_| {}),
+        Box::new({
+            let o = std::env::args().nth(1).unwrap();
+            move |ui| save(ui, &format!("{o}/miller.png"))
+        }),
+        Box::new(|ui| ui.global::<stoa_files::Theme>().set_phosphor(true)),
+        Box::new({
+            let o = std::env::args().nth(1).unwrap();
+            move |ui| save(ui, &format!("{o}/miller-phosphor.png"))
+        }),
+        Box::new(|ui| {
+            ui.invoke_panel_toggle();
+            ui.invoke_panel_action("measure".into());
+        }),
+        Box::new(|_| {}),
+        Box::new(|_| {}),
+        Box::new({
+            let o = std::env::args().nth(1).unwrap();
+            move |ui| save(ui, &format!("{o}/panel-folder.png"))
+        }),
+        Box::new(|ui| ui.invoke_m_select(0, 4)),
+        Box::new(|_| {}),
+        Box::new({
+            let o = std::env::args().nth(1).unwrap();
+            move |ui| save(ui, &format!("{o}/panel-file.png"))
+        }),
+        Box::new(|ui| ui.invoke_panel_toggle()),
+        Box::new(|ui| {
+            ui.global::<stoa_files::Theme>().set_phosphor(false);
+            ui.invoke_set_mode(0);
             ui.global::<stoa_files::Theme>().set_phosphor(true);
         }),
         Box::new({

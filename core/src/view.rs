@@ -17,6 +17,8 @@ pub enum ViewMode {
     List,
     Icons,
     Compact,
+    /// Miller columns: each folder opens in a column to the right.
+    Columns,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]

@@ -1,8 +1,8 @@
 //! Connects the window to the Engine. Engine events are forwarded to the UI
 //! thread; the tabs live in a thread-local there, so nothing needs locking.
 use crate::state::TabState;
-use crate::state::{all_columns, fuzzy, move_column, toggle_column};
-use crate::{AppWindow, ColumnChoice, ColumnHeader, PlaceItem, Row, TabInfo};
+use crate::state::{all_columns, fuzzy, middle, move_column, short_size, tag, toggle_column};
+use crate::{AppWindow, ColumnChoice, ColumnHeader, MCol, MRow, PlaceItem, Row, TabInfo};
 use files_app::engine::{Command, Engine, Event, TabId};
 use files_core::columns::ColumnId;
 use files_core::config::{Config, state_dir};
@@ -39,9 +39,28 @@ struct App {
     status: String,
     places: Vec<Place>,
     palette: Vec<(String, Action)>,
+    /// Keyboard moves in the columns view open the next column after 110 ms.
+    debounce: slint::Timer,
+    pending: u64,
+    /// The right-hand panel; a RefCell so `refresh` can follow the cursor.
+    panel: RefCell<crate::panel::Panel>,
 }
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
+
+/// A panel job finished.
+fn deliver(generation: u64, done: crate::panel::Done) {
+    with(|a| {
+        let ran = matches!(done, crate::panel::Done::Ran(_));
+        let shown = a.panel.borrow_mut().accept(generation, done);
+        if ran {
+            a.panel.borrow_mut().reload();
+        }
+        if shown || ran {
+            a.refresh();
+        }
+    });
+}
 
 thread_local! { static LATER: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) }; }
 
@@ -104,6 +123,9 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         status: String::new(),
         places: places(),
         palette: vec![],
+        debounce: slint::Timer::default(),
+        pending: 0,
+        panel: RefCell::default(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -187,10 +209,36 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.on_key(|text, ctrl, alt, shift| {
         with(|a| a.key(&text, ctrl, alt, shift));
     });
+    ui.on_panel_toggle(|| {
+        with(|a| a.toggle_panel());
+    });
+    ui.on_panel_action(|s| {
+        with(|a| a.panel_action(&s));
+    });
+    ui.on_panel_tile(|i| {
+        with(|a| a.panel_tile(i as usize));
+    });
+    ui.on_panel_undo(|id| {
+        with(|a| a.panel.borrow_mut().undo(id.to_string(), deliver));
+    });
+    ui.on_m_select(|k, i| {
+        with(|a| a.m_cursor(k as usize, i as usize, false));
+    });
+    ui.on_m_activate(|k, i| {
+        with(|a| a.m_activate(k as usize, i as usize));
+    });
+    ui.on_m_scrolled(|k, n| {
+        with(|a| a.m_scroll(k as usize, n.max(0) as usize));
+    });
     ui.on_set_mode(|m| {
         with(|a| {
             let mut v = a.tab().view.clone();
-            v.mode = [ViewMode::List, ViewMode::Icons, ViewMode::Compact][m.clamp(0, 2) as usize];
+            v.mode = [
+                ViewMode::List,
+                ViewMode::Icons,
+                ViewMode::Compact,
+                ViewMode::Columns,
+            ][m.clamp(0, 3) as usize];
             a.set_view(v)
         });
     });
@@ -263,13 +311,23 @@ impl App {
         if self.tabs.len() == 1 || i >= self.tabs.len() {
             return;
         }
-        let (id, _) = self.tabs.remove(i);
-        self.engine.send(Command::CloseTab { tab: id });
+        let (id, mut t) = self.tabs.remove(i);
+        for c in t.reset_columns().into_iter().chain([id]) {
+            self.engine.send(Command::CloseTab { tab: c });
+        }
         self.current = self.current.min(self.tabs.len() - 1);
         self.refresh();
     }
 
+    /// Child columns go when the tab moves to another folder.
+    fn close_columns(&mut self) {
+        for id in self.tab_mut().reset_columns() {
+            self.engine.send(Command::CloseTab { tab: id });
+        }
+    }
+
     fn go(&mut self, path: PathBuf) {
+        self.close_columns();
         let id = self.id();
         self.tab_mut().navigate(path.clone());
         self.engine.send(Command::OpenDir { tab: id, path });
@@ -286,6 +344,7 @@ impl App {
     }
 
     fn history(&mut self, back: bool) {
+        self.close_columns();
         let id = self.id();
         let t = self.tab_mut();
         if let Some(p) = if back { t.go_back() } else { t.go_forward() } {
@@ -309,6 +368,132 @@ impl App {
         } else {
             self.engine.send(Command::Open { path })
         }
+    }
+
+    /// The cursor lands on row `i` of column `k`. A click opens the folder
+    /// at once; the keyboard waits 110 ms so fast moves do not list every folder.
+    fn m_cursor(&mut self, k: usize, i: usize, wait: bool) {
+        let m = self.tab_mut().cursor(k, i);
+        for id in m.closed {
+            self.engine.send(Command::CloseTab { tab: id });
+        }
+        self.pending += 1;
+        if let Some(path) = m.open {
+            if wait {
+                let token = self.pending;
+                self.debounce.start(
+                    slint::TimerMode::SingleShot,
+                    std::time::Duration::from_millis(110),
+                    move || {
+                        with(|a| {
+                            if a.pending == token {
+                                a.open_column(path.clone());
+                            }
+                        });
+                    },
+                );
+            } else {
+                self.open_column(path);
+            }
+        }
+        self.keep_visible();
+        self.refresh();
+    }
+
+    fn open_column(&mut self, path: PathBuf) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.tab_mut().open_child(id, path.clone());
+        self.engine.send(Command::OpenDir { tab: id, path });
+        self.refresh();
+    }
+
+    /// Double-click or Enter: into a folder, or open a file.
+    fn m_activate(&mut self, k: usize, i: usize) {
+        let Some(e) = self
+            .tab()
+            .col(k.min(self.tab().children.len()))
+            .rows
+            .entry(i)
+        else {
+            return;
+        };
+        let (path, dir) = (e.path.clone(), e.is_dir());
+        if dir {
+            let open = self.tab().children.get(k).is_none_or(|c| c.tab.cur != path);
+            if open {
+                self.m_cursor(k, i, false);
+            }
+            self.tab_mut().enter();
+            self.refresh();
+        } else {
+            self.engine.send(Command::Open { path });
+        }
+    }
+
+    fn m_scroll(&mut self, k: usize, first: usize) {
+        let cap = self.capacity;
+        if k > self.tab().children.len() {
+            return;
+        }
+        let c = self.tab_mut().col_mut(k);
+        c.first = first.min(c.rows.len().saturating_sub(cap));
+        self.refresh();
+    }
+
+    /// Keeps the focused column's selection on screen.
+    fn keep_visible(&mut self) {
+        let cap = self.capacity.max(1);
+        let f = self.tab().focus;
+        let c = self.tab_mut().col_mut(f);
+        if let Some(s) = c.selected {
+            if s < c.first {
+                c.first = s;
+            } else if s >= c.first + cap {
+                c.first = s + 1 - cap;
+            }
+        }
+    }
+
+    /// Arrow keys in the columns view. Returns false for keys it does not take.
+    fn m_key(&mut self, is: &dyn Fn(Key) -> bool, text: &str) -> bool {
+        let f = self.tab().focus;
+        let col = self.tab().col(f);
+        let (n, sel) = (col.rows.len(), col.selected);
+        if is(Key::UpArrow) || text == "k" || is(Key::DownArrow) || text == "j" {
+            if n == 0 {
+                return true;
+            }
+            let down = is(Key::DownArrow) || text == "j";
+            let s = match sel {
+                None => 0,
+                Some(s) if down => (s + 1).min(n - 1),
+                Some(s) => s.saturating_sub(1),
+            };
+            self.m_cursor(f, s, true);
+        } else if is(Key::RightArrow) || text == "l" {
+            if self.tab_mut().enter() {
+                self.keep_visible();
+                let f = self.tab().focus;
+                if let Some(s) = self.tab().col(f).selected {
+                    self.m_cursor(f, s, true);
+                }
+                self.refresh();
+            }
+        } else if is(Key::LeftArrow) || text == "h" {
+            if self.tab_mut().leave() {
+                self.refresh();
+            } else {
+                self.up();
+            }
+        } else if is(Key::Return) {
+            if let Some(s) = sel {
+                self.m_activate(f, s);
+            }
+        } else {
+            return false;
+        }
+        true
     }
 
     fn set_view(&mut self, v: files_core::view::ViewConfig) {
@@ -349,6 +534,7 @@ impl App {
         all.push(("View: list".into(), Action::Mode(ViewMode::List)));
         all.push(("View: icons".into(), Action::Mode(ViewMode::Icons)));
         all.push(("View: compact".into(), Action::Mode(ViewMode::Compact)));
+        all.push(("View: columns".into(), Action::Mode(ViewMode::Columns)));
         for (i, c) in all_columns(&self.tab().view).iter().enumerate().skip(1) {
             all.push((
                 format!(
@@ -453,6 +639,13 @@ impl App {
     fn key(&mut self, text: &str, ctrl: bool, alt: bool, _shift: bool) {
         let is = |k: Key| text == SharedString::from(k).as_str();
         let page = self.capacity as isize;
+        if self.tab().view.mode == ViewMode::Columns && !ctrl && !alt && self.m_key(&is, text) {
+            return;
+        }
+        if text == "i" && !ctrl && !alt {
+            self.toggle_panel();
+            return;
+        }
         if alt && is(Key::LeftArrow) {
             self.history(true);
         } else if alt && is(Key::RightArrow) {
@@ -507,6 +700,147 @@ impl App {
         }
     }
 
+    fn toggle_panel(&mut self) {
+        let open = !self.panel.borrow().open;
+        self.panel.borrow_mut().open = open;
+        if !open {
+            self.panel.borrow_mut().retarget(None, deliver);
+        }
+        self.refresh();
+    }
+
+    /// What the panel describes: the entry under the cursor, else the folder.
+    fn panel_entry(&self) -> (Option<files_core::entry::Entry>, Option<usize>) {
+        let t = self.tab();
+        let c = if t.view.mode == ViewMode::Columns {
+            t.col(t.focus)
+        } else {
+            t
+        };
+        match c.selected_entry() {
+            Some(e) => {
+                let count = t
+                    .children
+                    .iter()
+                    .find(|k| k.tab.cur == e.path)
+                    .map(|k| k.tab.rows.len());
+                (Some(e.clone()), count)
+            }
+            None => (
+                Some(files_core::entry::Entry::from_path(&c.cur)),
+                Some(c.rows.len()),
+            ),
+        }
+    }
+
+    fn panel_action(&mut self, a: &str) {
+        let Some(e) = self.panel_entry().0 else {
+            return;
+        };
+        match a {
+            "open" if e.is_dir() => self.go(e.path.clone()),
+            "open" => self.engine.send(Command::Open {
+                path: e.path.clone(),
+            }),
+            "copy" => {
+                let mut c = std::process::Command::new("wl-copy");
+                c.arg(&e.path);
+                self.status = if files_app::launch::spawn(c).is_ok() {
+                    "Path copied".into()
+                } else {
+                    "wl-copy is not installed".into()
+                };
+            }
+            "term" => {
+                let dir = if e.is_dir() {
+                    e.path.clone()
+                } else {
+                    e.path.parent().map(PathBuf::from).unwrap_or_default()
+                };
+                self.engine.send(Command::OpenTerminal { dir });
+            }
+            "sums" => self.panel.borrow_mut().checksums(deliver),
+            "measure" => self.panel.borrow_mut().measure(deliver),
+            "stop" => self.panel.borrow_mut().stop(),
+            "sift" => self.panel.borrow_mut().run_sift(deliver),
+            _ => {}
+        }
+        self.refresh();
+    }
+
+    /// A block of the space map: a folder opens.
+    fn panel_tile(&mut self, i: usize) {
+        let Some(path) = self.panel_entry().0.map(|e| e.path) else {
+            return;
+        };
+        let child = {
+            let p = self.panel.borrow();
+            let Some(n) = p.node_for(&path) else { return };
+            let (w, h) = crate::panel_view::MAP;
+            crate::inspector::tiles(n, w, h, 14)
+                .get(i)
+                .and_then(|t| t.child)
+                .and_then(|c| n.children.get(c))
+                .filter(|c| c.is_dir)
+                .map(|c| c.path.clone())
+        };
+        if let Some(p) = child {
+            self.go(p);
+            self.refresh();
+        }
+    }
+
+    fn miller_cols(&self, width: f32) -> Vec<MCol> {
+        let t = self.tab();
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        // Room for the name: column minus tag, size and padding; ~8.6 px a character.
+        let chars = (((width - 113.0) / 8.6).floor() as usize).max(6);
+        (0..=t.children.len())
+            .map(|k| {
+                let c = t.col(k);
+                let title = if home.as_deref() == Some(c.cur.as_path()) {
+                    "~".to_string()
+                } else {
+                    c.cur.file_name().map_or_else(
+                        || c.cur.to_string_lossy().into_owned(),
+                        |n| n.to_string_lossy().into_owned(),
+                    )
+                };
+                let end = (c.first + self.capacity).min(c.rows.len());
+                let rows: Vec<MRow> = (c.first..end)
+                    .filter_map(|i| c.rows.entry(i).map(|e| (i, e)))
+                    .map(|(i, e)| {
+                        let name = e.display_name();
+                        let name = if e.is_dir() {
+                            format!("{}/", middle(&name, chars.saturating_sub(1)))
+                        } else {
+                            middle(&name, chars)
+                        };
+                        MRow {
+                            tag: tag(e).into(),
+                            name: name.into(),
+                            size: if e.is_dir() {
+                                SharedString::new()
+                            } else {
+                                short_size(e.size).into()
+                            },
+                            is_dir: e.is_dir(),
+                            selected: c.selected == Some(i),
+                        }
+                    })
+                    .collect();
+                MCol {
+                    title: title.into(),
+                    count: c.rows.len().to_string().into(),
+                    rows: ModelRc::new(VecModel::from(rows)),
+                    total: c.rows.len() as i32,
+                    first: c.first as i32,
+                    focused: k == t.focus,
+                }
+            })
+            .collect()
+    }
+
     fn event(&mut self, ev: Event) {
         if let Event::Notice(m) = &ev {
             self.status = m.clone();
@@ -523,10 +857,19 @@ impl App {
             | Event::Relisted { tab, .. } => *tab,
             _ => return,
         };
-        let Some(i) = self.tabs.iter().position(|t| t.0 == tab) else {
-            return;
-        };
-        if self.tabs[i].1.apply(ev) && i == self.current {
+        let cur = self.current;
+        let found = self.tabs.iter_mut().enumerate().find_map(|(i, (id, t))| {
+            let target = if *id == tab {
+                Some(t)
+            } else {
+                t.child_mut(tab)
+            };
+            target.map(|x| (i, x))
+        });
+        if let Some((i, target)) = found
+            && target.apply(ev)
+            && i == cur
+        {
             self.refresh();
         }
     }
@@ -548,7 +891,29 @@ impl App {
             .collect();
         sync(ui.get_tabs(), |m| ui.set_tabs(m), tabs);
         ui.set_current_tab(self.current as i32);
-        ui.set_path(t.cur.to_string_lossy().as_ref().into());
+        let columns_view = t.view.mode == ViewMode::Columns;
+        let shown = if columns_view { t.deepest() } else { &t.cur };
+        ui.set_path(shown.to_string_lossy().as_ref().into());
+        if columns_view {
+            sync(
+                ui.get_mcols(),
+                |m| ui.set_mcols(m),
+                self.miller_cols(ui.get_m_col_width()),
+            );
+        }
+        let open = self.panel.borrow().open;
+        ui.set_panel_open(open);
+        if open {
+            let (e, count) = self.panel_entry();
+            self.panel
+                .borrow_mut()
+                .retarget(e.as_ref().map(|e| e.path.clone()), deliver);
+            ui.set_panel(crate::panel_view::data(
+                &self.panel.borrow(),
+                e.as_ref(),
+                count,
+            ));
+        }
         ui.set_can_back(!t.back.is_empty());
         ui.set_can_forward(!t.fwd.is_empty());
         let cols: Vec<ColumnHeader> = t
@@ -596,6 +961,7 @@ impl App {
             ViewMode::List => 0,
             ViewMode::Icons => 1,
             ViewMode::Compact => 2,
+            ViewMode::Columns => 3,
         });
         let icon = |k: PlaceKind| match k {
             PlaceKind::Home => "⌂",

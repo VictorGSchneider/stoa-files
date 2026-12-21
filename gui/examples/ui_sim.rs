@@ -78,6 +78,7 @@ fn expect(ok: bool, what: String) -> Result<(), String> {
 const ROW0: f32 = 104.0; // first list row, centre
 const ROW_H: f32 = 24.0;
 const LIST_X: f32 = 320.0;
+const MX: f32 = 300.0; // first Miller column
 fn row_y(k: usize) -> f32 {
     ROW0 + ROW_H * k as f32
 }
@@ -252,7 +253,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         ),
         (
             "icons button",
-            Box::new(|ui, _| click(ui, 891.0, 49.0)),
+            Box::new(|ui, _| click(ui, 857.0, 49.0)),
             Box::new(|ui, _| expect(ui.get_mode() == 1, format!("mode {}", ui.get_mode()))),
         ),
         (
@@ -272,12 +273,97 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         ),
         (
             "compact button",
-            Box::new(|ui, _| click(ui, 925.0, 49.0)),
+            Box::new(|ui, _| click(ui, 891.0, 49.0)),
             Box::new(|ui, _| expect(ui.get_mode() == 2, format!("mode {}", ui.get_mode()))),
         ),
         (
             "list button",
-            Box::new(|ui, _| click(ui, 857.0, 49.0)),
+            Box::new(|ui, _| click(ui, 823.0, 49.0)),
+            Box::new(|ui, _| expect(ui.get_mode() == 0, format!("mode {}", ui.get_mode()))),
+        ),
+        (
+            "columns button",
+            Box::new(|ui, _| click(ui, 925.0, 49.0)),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_mode() == 3 && ui.get_mcols().row_count() == 1,
+                    format!("mode {} cols {}", ui.get_mode(), ui.get_mcols().row_count()),
+                )
+            }),
+        ),
+        (
+            "click a folder opens its column",
+            Box::new(|ui, _| click(ui, MX, row_y(0))),
+            Box::new(|ui, c| {
+                expect(
+                    ui.get_mcols().row_count() == 2
+                        && path(ui) == c.home.join("Alpha").to_string_lossy(),
+                    format!("cols {} {}", ui.get_mcols().row_count(), path(ui)),
+                )
+            }),
+        ),
+        (
+            "click a file closes it",
+            Box::new(|ui, _| click(ui, MX, row_y(2))),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_mcols().row_count() == 1,
+                    format!("cols {}", ui.get_mcols().row_count()),
+                )
+            }),
+        ),
+        (
+            "↑ onto a folder opens it after a pause",
+            Box::new(|ui, _| {
+                key(ui, Key::UpArrow);
+                key(ui, Key::UpArrow);
+            }),
+            Box::new(|ui, c| {
+                expect(
+                    ui.get_mcols().row_count() == 2
+                        && path(ui) == c.home.join("Alpha").to_string_lossy(),
+                    format!("cols {} {}", ui.get_mcols().row_count(), path(ui)),
+                )
+            }),
+        ),
+        (
+            "→ goes into the column and opens what it lands on",
+            Box::new(|ui, _| key(ui, Key::RightArrow)),
+            Box::new(|ui, c| {
+                let m = ui.get_mcols();
+                expect(
+                    m.row_count() == 3
+                        && m.row_data(1).unwrap().focused
+                        && path(ui) == c.home.join("Alpha/inner").to_string_lossy(),
+                    format!("cols {} {}", m.row_count(), path(ui)),
+                )
+            }),
+        ),
+        (
+            "← comes back, columns stay",
+            Box::new(|ui, _| key(ui, Key::LeftArrow)),
+            Box::new(|ui, _| {
+                let m = ui.get_mcols();
+                expect(
+                    m.row_data(0).unwrap().focused && m.row_count() == 3,
+                    format!("cols {}", m.row_count()),
+                )
+            }),
+        ),
+        (
+            "double-click in the second column goes in",
+            Box::new(|ui, _| dclick(ui, MX + 263.0, row_y(0))),
+            Box::new(|ui, _| {
+                let m = ui.get_mcols();
+                expect(
+                    m.row_data(1).unwrap().focused,
+                    format!("cols {}", m.row_count()),
+                )
+            }),
+        ),
+        (
+            "back to the list",
+            Box::new(|ui, _| click(ui, 823.0, 49.0)),
             Box::new(|ui, _| expect(ui.get_mode() == 0, format!("mode {}", ui.get_mode()))),
         ),
         (
@@ -389,6 +475,51 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                 key(ui, Key::Return);
             }),
             Box::new(|ui, _| expect(ui.get_mode() == 0, format!("mode {}", ui.get_mode()))),
+        ),
+        (
+            "Escape clears any overlay first",
+            Box::new(|ui, _| key(ui, Key::Escape)),
+            Box::new(|_, _| Ok(())),
+        ),
+        (
+            "i opens the panel",
+            Box::new(|ui, _| key_text(ui, "i")),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_panel_open() && ui.get_panel().has_target,
+                    "panel closed".into(),
+                )
+            }),
+        ),
+        (
+            "the panel follows the cursor to a file",
+            Box::new(|ui, _| click(ui, LIST_X - 60.0, row_y(2))),
+            Box::new(|ui, _| {
+                let d = ui.get_panel();
+                expect(
+                    d.title == "a.txt" && d.sig == "none — text",
+                    format!("{} / {}", d.title, d.sig),
+                )
+            }),
+        ),
+        (
+            "Measure on a folder draws the space map",
+            Box::new(|ui, _| {
+                click(ui, LIST_X - 60.0, row_y(0));
+                click(ui, 819.0, 275.0);
+            }),
+            Box::new(|ui, _| {
+                let d = ui.get_panel();
+                expect(
+                    d.title == "Alpha" && d.measured,
+                    format!("{} measured {}", d.title, d.measured),
+                )
+            }),
+        ),
+        (
+            "i closes the panel",
+            Box::new(|ui, _| key_text(ui, "i")),
+            Box::new(|ui, _| expect(!ui.get_panel_open(), "panel open".into())),
         ),
         (
             "open the big folder by typing it",

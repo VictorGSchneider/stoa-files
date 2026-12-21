@@ -1,6 +1,8 @@
 pub mod columns;
 pub mod config;
 pub mod entry;
+pub mod footprint;
+pub mod inspect;
 pub mod listing;
 pub mod mime;
 pub mod places;
