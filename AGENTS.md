@@ -11,7 +11,7 @@ stoa-files is a light file manager for StoaLinux, in Rust with a Slint UI. Desig
 
 ## Layout
 
-Cargo workspace: `core/` (`files-core`: entries, listing, columns, MIME, users, places, per-folder views, config), `app/` (`files-app`: the `Engine` with Commands/Events, inotify, launching files and the terminal, the windowed `Rows` model), `gui/` (`stoa-files`: Slint UI in `gui/ui/`, `state.rs` for tab logic without UI, `wiring.rs` connecting window and engine). `spikes/` holds throwaway experiments outside the workspace.
+Cargo workspace: `core/` (`files-core`: entries, listing, columns, MIME, users, places, per-folder views, config), `app/` (`files-app`: the `Engine` with Commands/Events, inotify, launching files and the terminal, the windowed `Rows` model), `gui/` (`stoa-files`: Slint UI in `gui/ui/`, `state.rs` for tab logic without UI, `wiring.rs` connecting window and engine), `sift/` (`files-sift`: the stoa-sift rules, same `sift.json` and journal as the Python tool; its `stoa-files-sift` binary has `list`, `preview`, `run`, `undo` and `watch`, the last for the `stoa-sift` user service). `spikes/` holds throwaway experiments outside the workspace.
 
 ## Looking at the UI
 

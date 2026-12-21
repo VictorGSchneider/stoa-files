@@ -9,6 +9,7 @@ mod journal;
 mod paths;
 mod plan;
 mod rule;
+mod watch;
 
 pub use draft::{draft_prompt, from_draft};
 pub use journal::{Move, Store};
@@ -17,3 +18,4 @@ pub use plan::{
     SETTLE, Step, destination, free_name, kind_of, mismatch, move_file, plan, plan_with,
 };
 pub use rule::{FIELDS, Rule, RuleError, TYPES};
+pub use watch::{Watcher, watch};
