@@ -6,5 +6,6 @@ pub mod inspect;
 pub mod listing;
 pub mod mime;
 pub mod places;
+pub mod trash;
 pub mod users;
 pub mod view;

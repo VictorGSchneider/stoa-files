@@ -109,6 +109,8 @@ fn row_y(k: usize) -> f32 {
     ROW0 + ROW_H * k as f32
 }
 
+thread_local! { static TRASHED: RefCell<String> = RefCell::default(); }
+
 fn steps() -> Vec<(&'static str, Act, Check)> {
     vec![
         (
@@ -735,6 +737,31 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             }),
         ),
         (
+            "menu: Move to Trash puts it in the desktop's Trash",
+            Box::new(|ui, _| {
+                let name = ui
+                    .get_rows()
+                    .row_data(3)
+                    .unwrap()
+                    .cells
+                    .row_data(0)
+                    .unwrap();
+                TRASHED.with(|t| *t.borrow_mut() = name.to_string());
+                right(ui, LIST_X, row_y(3));
+                click(ui, 400.0, 389.0);
+            }),
+            Box::new(|_, c| {
+                let name = TRASHED.with(|t| t.borrow().clone());
+                let bin = c.home.parent().unwrap().join("share/Trash");
+                expect(
+                    !c.home.join(&name).exists()
+                        && bin.join("files").join(&name).exists()
+                        && bin.join("info").join(format!("{name}.trashinfo")).exists(),
+                    format!("{name} not in the Trash"),
+                )
+            }),
+        ),
+        (
             "open the big folder by typing it",
             Box::new(|ui, c| {
                 click(ui, 470.0, 49.0);
@@ -797,6 +824,7 @@ fn main() {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", tmp.path().join("cfg"));
         std::env::set_var("XDG_STATE_HOME", tmp.path().join("state"));
+        std::env::set_var("XDG_DATA_HOME", tmp.path().join("share"));
         std::env::set_var("HOME", tmp.path().join("home"));
     }
     let home = tmp.path().join("home");

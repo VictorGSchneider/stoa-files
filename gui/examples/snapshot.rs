@@ -26,6 +26,7 @@ fn main() {
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", tmp.path().join("cfg"));
         std::env::set_var("XDG_STATE_HOME", tmp.path().join("state"));
+        std::env::set_var("XDG_DATA_HOME", tmp.path().join("share"));
         std::env::set_var("HOME", tmp.path().join("home"));
     }
     let home = tmp.path().join("home");

@@ -794,15 +794,9 @@ impl App {
                     p.file_name().unwrap_or_default().to_string_lossy()
                 );
                 std::thread::spawn(move || {
-                    let ok = std::process::Command::new("gio")
-                        .arg("trash")
-                        .arg(&p)
-                        .status()
-                        .is_ok_and(|s| s.success());
-                    let msg = if ok {
-                        "Moved to the Trash".to_string()
-                    } else {
-                        "Could not move it to the Trash (is gio installed?)".to_string()
+                    let msg = match files_core::trash::trash(&p) {
+                        Ok(_) => "Moved to the Trash".to_string(),
+                        Err(e) => format!("Could not move it to the Trash: {e}"),
                     };
                     let _ = slint::invoke_from_event_loop(move || {
                         with(|a| {
