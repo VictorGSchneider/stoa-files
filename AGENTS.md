@@ -1,6 +1,6 @@
 # Agent Instructions
 
-stoa-files is a light file manager for StoaLinux, in Rust with a Slint UI. Design: `2026-12-20-stoa-files-design.md`; current plan: `2026-12-20-fase1-plan.md`.
+stoa-files is a light file manager for StoaLinux, in Rust with a Slint UI. Design: `docs/design/2026-12-20-stoa-files-design.md`; plans: `docs/plans/` (latest: `2026-12-20-miller-inspector-plan.md`); Phosphor reference: `docs/reference/phosphor-brief.md`.
 
 - Never run the GUI with the default renderer: it has frozen this machine (NVIDIA EGL). Interactive runs are `SLINT_BACKEND=winit-software` and are done by the user; agents look at the UI through the headless examples in `gui/examples/`, which write PNGs.
 - Tests override `XDG_CONFIG_HOME` and `XDG_STATE_HOME` with temporary folders.
