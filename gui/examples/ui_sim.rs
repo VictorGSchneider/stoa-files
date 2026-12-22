@@ -951,6 +951,11 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             }),
             Box::new(|ui, _| expect(ui.get_first() == 0, format!("first {}", ui.get_first()))),
         ),
+        (
+            "a path bar button goes to that folder",
+            Box::new(|ui, _| click(ui, 222.0, 89.0)),
+            Box::new(|ui, _| expect(path(ui) == "/tmp", path(ui))),
+        ),
     ]
 }
 

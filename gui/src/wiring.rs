@@ -266,6 +266,15 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.on_setting(|k, v| {
         with(|a| a.setting(&k, &v));
     });
+    ui.on_go_crumb(|i| {
+        with(|a| {
+            let t = a.tab();
+            let shown = if t.view.mode == ViewMode::Columns { t.deepest() } else { &t.cur }.to_path_buf();
+            if let Some((_, p)) = crate::state::crumbs(&shown).into_iter().nth(i as usize) {
+                a.go(p);
+            }
+        });
+    });
     ui.on_op_cancel(|| {
         with(|a| a.op_cancel());
     });
@@ -1298,6 +1307,8 @@ impl App {
         let columns_view = t.view.mode == ViewMode::Columns;
         let shown = if columns_view { t.deepest() } else { &t.cur };
         ui.set_path(shown.to_string_lossy().as_ref().into());
+        let labels: Vec<SharedString> = crate::state::crumbs(&shown).into_iter().map(|c| c.0.into()).collect();
+        sync(ui.get_crumbs(), |m| ui.set_crumbs(m), labels);
         if columns_view {
             sync(
                 ui.get_mcols(),

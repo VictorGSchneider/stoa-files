@@ -55,6 +55,7 @@ export component AppWindow inherits Window {
     callback conflict-answer(int, bool);
     in-out property <bool> ow-open; in property <string> ow-title; in property <[string]> ow-items; callback ow-run(int);
     in property <bool> can-paste;
+    in property <[string]> crumbs; callback go-crumb(int);
     in-out property <bool> settings-open; in property <bool> set-phosphor; in property <bool> set-hidden; in property <string> set-terminal;
     callback setting(string, string);
     out property <length> m-col-width: miller.col-width;
@@ -176,9 +177,19 @@ export component AppWindow inherits Window {
                 }
                 Rectangle {
                     background: Theme.bg-dark; border-radius: 4px; border-width: 1px; border-color: Theme.border;
-                    Text { x: 8px; width: parent.width - 16px; text: path; visible: !path-input.visible;
-                           font-family: Theme.mono-font; color: Theme.fg; vertical-alignment: center; overflow: elide; }
-                    TipArea { tip: "Type a path (Ctrl+L)"; clicked => { edit-path(); } }
+                    clip: true;
+                    TipArea { tip: "Click to type or copy the path (Ctrl+L)"; clicked => { edit-path(); } }
+                    crumb-row := HorizontalLayout {
+                        visible: !path-input.visible;
+                        x: min(3px, parent.width - self.preferred-width - 3px); width: self.preferred-width;
+                        padding-top: 3px; padding-bottom: 3px; spacing: 2px;
+                        for c[i] in crumbs: Rectangle {
+                            width: ct.preferred-width + 16px; border-radius: 3px;
+                            background: ca.has-hover ? Theme.bg-light : (i == crumbs.length - 1 ? Theme.accent.with-alpha(0.22) : transparent);
+                            ct := Text { text: c; color: i == crumbs.length - 1 ? Theme.accent : Theme.fg; vertical-alignment: center; }
+                            ca := TipArea { tip: "Go to " + c; clicked => { go-crumb(i); keys.focus(); } }
+                        }
+                    }
                     path-input := TextInput {
                         x: 8px; width: parent.width - 16px; visible: false;
                         font-family: Theme.mono-font; color: Theme.fg; vertical-alignment: center;

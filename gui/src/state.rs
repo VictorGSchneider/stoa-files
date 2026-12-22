@@ -572,3 +572,16 @@ pub fn preview(path: &std::path::Path, max_w: u32, max_h: u32) -> Option<(u32, u
     let rgba = img.into_rgba8();
     Some((rgba.width(), rgba.height(), rgba.into_raw()))
 }
+
+/// The path bar's buttons: (label, folder) from the root down to `p`.
+pub fn crumbs(p: &std::path::Path) -> Vec<(String, PathBuf)> {
+    p.ancestors()
+        .map(|a| {
+            let label = a.file_name().map_or_else(|| a.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+            (label, a.to_path_buf())
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect()
+}
