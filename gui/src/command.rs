@@ -98,8 +98,13 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
 /// What `undo` can take back.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Undo {
-    Renamed { from: PathBuf, to: PathBuf },
+    Renamed {
+        from: PathBuf,
+        to: PathBuf,
+    },
     Created(PathBuf),
+    /// A queue job; undone by another job.
+    Op(files_ops::Undo),
 }
 
 pub fn make_dir(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
@@ -164,6 +169,7 @@ pub fn duplicate(path: &Path, new: &str) -> std::io::Result<PathBuf> {
 
 pub fn undo(u: &Undo) -> std::io::Result<()> {
     match u {
+        Undo::Op(_) => Err(std::io::Error::other("runs in the queue")),
         Undo::Renamed { from, to } => no_replace(to, from),
         Undo::Created(p) if p.is_dir() => std::fs::remove_dir(p),
         Undo::Created(p) => match std::fs::metadata(p) {

@@ -1,5 +1,6 @@
 // The right-hand panel: Inspect for files, Footprint and Sift for folders.
 import { Theme } from "theme.slint";
+import { TipArea } from "tip.slint";
 
 export struct KV { k: string, v: string }
 export struct TileV { x: float, y: float, w: float, h: float, name: string, size: string, kind: int }
@@ -16,11 +17,12 @@ export struct PanelData {
 
 component Btn inherits Rectangle {
     in property <string> label;
+    in property <string> tip;
     callback clicked;
     height: 24px; width: t.preferred-width + 16px; border-radius: 3px;
     border-width: 1px; border-color: ta.has-hover ? Theme.accent : Theme.border; background: Theme.bg-dark;
     t := Text { text: label; color: Theme.fg; font-family: Theme.mono-font; font-size: 11px; vertical-alignment: center; horizontal-alignment: center; }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := TipArea { tip: root.tip; clicked => { root.clicked(); } }
 }
 
 component Heading inherits Text {
@@ -51,9 +53,9 @@ export component Panel inherits Rectangle {
             Text { text: d.sub; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 11px; }
             if d.has-target: HorizontalLayout {
                 spacing: 6px; alignment: start;
-                Btn { label: "Open"; clicked => { action("open"); } }
-                Btn { label: "Copy path"; clicked => { action("copy"); } }
-                Btn { label: "Terminal"; clicked => { action("term"); } }
+                Btn { tip: "Open with the default app"; label: "Open"; clicked => { action("open"); } }
+                Btn { tip: "Copy the full path to the clipboard"; label: "Copy path"; clicked => { action("copy"); } }
+                Btn { tip: "Open a terminal in this folder"; label: "Terminal"; clicked => { action("term"); } }
             }
             // Files: Inspect
             if !d.is-dir && d.has-target: VerticalLayout {
@@ -72,7 +74,7 @@ export component Panel inherits Rectangle {
                 for l in d.look: Text { text: l; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 10px; overflow: elide; }
                 Heading { text: "Checksums"; }
                 if d.sums.length == 0: HorizontalLayout { alignment: start;
-                    Btn { label: d.sums-busy ? "Computing… (stop)" : "Compute MD5, SHA-1, SHA-256, BLAKE2b"; clicked => { action(d.sums-busy ? "stop" : "sums"); } } }
+                    Btn { tip: "Checksums of the whole file; click again to stop"; label: d.sums-busy ? "Computing… (stop)" : "Compute MD5, SHA-1, SHA-256, BLAKE2b"; clicked => { action(d.sums-busy ? "stop" : "sums"); } } }
                 for s in d.sums: Pair { k: s.k; v: s.v; }
             }
             // Folders: Footprint
@@ -83,7 +85,7 @@ export component Panel inherits Rectangle {
                     height: 180px; border-width: 1px; border-color: Theme.border; border-radius: 3px;
                     if !d.measured: VerticalLayout { alignment: center; spacing: 8px;
                         HorizontalLayout { alignment: center;
-                            Btn { label: d.measuring ? "Measuring… (stop)" : "Measure"; clicked => { action(d.measuring ? "stop" : "measure"); } } }
+                            Btn { tip: "Size of every folder in here; click again to stop"; label: d.measuring ? "Measuring… (stop)" : "Measure"; clicked => { action(d.measuring ? "stop" : "measure"); } } }
                     }
                     for t[i] in d.tiles: Rectangle {
                         x: t.x * 1px; y: t.y * 1px; width: t.w * 1px; height: t.h * 1px;
@@ -116,10 +118,10 @@ export component Panel inherits Rectangle {
                     Text { width: 40%; text: p.name; color: p.ok ? Theme.fg : Theme.fg-dark; font-family: Theme.mono-font; font-size: 10px; overflow: elide; }
                     Text { text: p.ok ? "→ " + p.to : p.to; color: p.ok ? Theme.accent : Theme.fg-dark; font-family: Theme.mono-font; font-size: 10px; overflow: elide; }
                 }
-                if d.can-run: HorizontalLayout { alignment: start; Btn { label: "Run these moves"; clicked => { action("sift"); } } }
+                if d.can-run: HorizontalLayout { alignment: start; Btn { tip: "Move the files as the Sift rules say; undo is below"; label: "Run these moves"; clicked => { action("sift"); } } }
                 for m in d.moves: HorizontalLayout { spacing: 6px;
                     Text { text: m.text; color: m.undone ? Theme.fg-dark : Theme.fg-dim; font-family: Theme.mono-font; font-size: 10px; overflow: elide; }
-                    if !m.undone: Btn { label: "Undo"; clicked => { undo(m.id); } }
+                    if !m.undone: Btn { tip: "Put these files back where they were"; label: "Undo"; clicked => { undo(m.id); } }
                 }
             }
             // Info

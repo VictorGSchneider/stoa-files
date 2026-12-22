@@ -1267,6 +1267,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "files-ops"
+version = "0.1.0"
+dependencies = [
+ "files-core",
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "files-sift"
 version = "0.1.0"
 dependencies = [
@@ -4417,6 +4426,7 @@ version = "0.1.0"
 dependencies = [
  "files-app",
  "files-core",
+ "files-ops",
  "files-sift",
  "image",
  "libc",

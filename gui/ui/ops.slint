@@ -1,0 +1,75 @@
+// File operations: the progress strip, the conflict dialog, Open with.
+import { Theme } from "theme.slint";
+import { TipArea } from "tip.slint";
+
+export component OpStrip inherits Rectangle {
+    in property <string> text;
+    in property <float> frac;
+    callback cancel();
+    height: 26px; background: Theme.bg-light;
+    Rectangle { x: 0; width: parent.width * clamp(frac, 0, 1); background: Theme.accent.with-alpha(0.25); }
+    Text { x: 10px; width: parent.width - 50px; text: text; color: Theme.fg; font-size: 12px; vertical-alignment: center; overflow: elide; }
+    Text {
+        x: parent.width - 30px; width: 20px; text: "✕"; color: x-t.has-hover ? Theme.accent : Theme.fg-dim; vertical-alignment: center;
+        x-t := TipArea { tip: "Cancel this operation"; clicked => { cancel(); } }
+    }
+}
+
+component Btn inherits Rectangle {
+    in property <string> label;
+    in property <string> tip;
+    callback clicked;
+    height: 28px; min-width: 90px; border-radius: 4px;
+    background: t.has-hover ? Theme.accent : Theme.bg-dark;
+    Text { text: label; color: t.has-hover ? Theme.on-accent : Theme.fg; horizontal-alignment: center; vertical-alignment: center; }
+    t := TipArea { tip: root.tip; clicked => { root.clicked(); } }
+}
+
+export component ConflictDialog inherits Rectangle {
+    in property <string> title;
+    in property <[string]> lines;
+    in property <bool> dir;
+    in-out property <bool> all;
+    callback answer(int, bool); // 0 skip, 1 keep both, 2 replace, 3 cancel
+    width: 480px; height: 150px + lines.length * 20px;
+    background: Theme.bg-light; border-radius: 6px; border-width: 1px; border-color: Theme.accent;
+    TouchArea {}
+    VerticalLayout {
+        padding: 14px; spacing: 8px;
+        Text { text: title; color: Theme.accent; wrap: word-wrap; }
+        for l in lines: Text { text: l; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 12px; }
+        HorizontalLayout { height: 22px; spacing: 6px;
+            Text { width: 20px; text: all ? "☑" : "☐"; color: Theme.accent; vertical-alignment: center; TouchArea { clicked => { all = !all; } } }
+            Text { text: "Do this for all"; color: Theme.fg; vertical-alignment: center; TouchArea { clicked => { all = !all; } } }
+        }
+        HorizontalLayout { spacing: 8px;
+            Btn { label: "Skip"; tip: "Leave the one that is there"; clicked => { answer(0, all); } }
+            Btn { label: "Keep both"; tip: "Give the new one a numbered name"; clicked => { answer(1, all); } }
+            Btn { label: dir ? "Merge" : "Replace"; tip: dir ? "Put both folders' contents together" : "The old one goes to the Trash"; clicked => { answer(2, all); } }
+            Btn { label: "Cancel"; tip: "Stop the whole operation"; clicked => { answer(3, false); } }
+        }
+    }
+}
+
+export component OpenWith inherits Rectangle {
+    in property <string> title;
+    in property <[string]> items;
+    callback run(int);
+    callback close();
+    width: 380px; height: 48px + max(1, min(items.length, 14)) * 26px;
+    background: Theme.bg-light; border-radius: 6px; border-width: 1px; border-color: Theme.border;
+    TouchArea {}
+    VerticalLayout {
+        padding: 8px; spacing: 2px;
+        HorizontalLayout { height: 26px;
+            Text { text: title; color: Theme.accent; vertical-alignment: center; overflow: elide; }
+            Text { width: 20px; text: "×"; color: Theme.fg-dim; vertical-alignment: center; TipArea { tip: "Close (Esc)"; clicked => { close(); } } }
+        }
+        if items.length == 0: Text { text: "No app is registered for this type"; color: Theme.fg-dim; }
+        for it[i] in items: Rectangle {
+            height: 24px; border-radius: 3px; background: t.has-hover ? Theme.accent : transparent;
+            Text { x: 8px; text: it; vertical-alignment: center; color: t.has-hover ? Theme.on-accent : Theme.fg; overflow: elide; width: parent.width - 16px; }
+            t := TouchArea { clicked => { run(i); } }
+        }
+    }
+}

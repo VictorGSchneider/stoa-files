@@ -16,6 +16,10 @@ pub struct TabState {
     pub selected: Option<usize>,
     /// What is selected, by path: indexes move when the folder changes.
     pub selected_path: Option<PathBuf>,
+    /// Ctrl/Shift-click marks, by path; empty means "just the cursor".
+    pub marked: std::collections::HashSet<PathBuf>,
+    /// Where a Shift-click range starts.
+    pub anchor: usize,
     pub error: Option<String>,
     /// Columns view: the folders opened to the right of this one.
     pub children: Vec<Column>,
@@ -48,6 +52,8 @@ impl TabState {
             first: 0,
             selected: None,
             selected_path: None,
+            marked: Default::default(),
+            anchor: 0,
             error: None,
             children: vec![],
             focus: 0,
@@ -150,8 +156,73 @@ impl TabState {
     }
 
     pub fn select(&mut self, i: usize) {
+        self.marked.clear();
+        self.anchor = i;
+        self.put_cursor(i);
+    }
+
+    pub fn put_cursor(&mut self, i: usize) {
         self.selected = Some(i);
         self.selected_path = self.rows.entry(i).map(|e| e.path.clone());
+    }
+
+    /// Ctrl-click: row `i` in or out of the selection; the cursor goes there.
+    pub fn toggle_mark(&mut self, i: usize) {
+        if self.marked.is_empty()
+            && let Some(p) = self.selected_path.clone()
+        {
+            self.marked.insert(p);
+        }
+        if let Some(p) = self.rows.entry(i).map(|e| e.path.clone())
+            && !self.marked.remove(&p)
+        {
+            self.marked.insert(p);
+        }
+        self.anchor = i;
+        self.put_cursor(i);
+    }
+
+    /// Shift-click: everything from the anchor to `i`.
+    pub fn extend_to(&mut self, i: usize) {
+        let (a, b) = (self.anchor.min(i), self.anchor.max(i));
+        self.marked = (a..=b)
+            .filter_map(|k| self.rows.entry(k).map(|e| e.path.clone()))
+            .collect();
+        self.put_cursor(i);
+    }
+
+    pub fn mark_all(&mut self) {
+        self.marked = (0..self.rows.len())
+            .filter_map(|k| self.rows.entry(k).map(|e| e.path.clone()))
+            .collect();
+    }
+
+    pub fn clear_marks(&mut self) {
+        self.marked.clear();
+    }
+
+    pub fn is_marked(&self, i: usize) -> bool {
+        self.rows
+            .entry(i)
+            .is_some_and(|e| self.marked.contains(&e.path))
+    }
+
+    /// What an operation acts on: the marked rows in screen order, else the cursor.
+    pub fn targets(&self) -> Vec<PathBuf> {
+        if self.marked.is_empty() {
+            return self
+                .selected_entry()
+                .map(|e| e.path.clone())
+                .into_iter()
+                .collect();
+        }
+        let mut v: Vec<(usize, PathBuf)> = self
+            .marked
+            .iter()
+            .filter_map(|p| Some((self.rows.index_of(p)?, p.clone())))
+            .collect();
+        v.sort();
+        v.into_iter().map(|x| x.1).collect()
     }
 
     pub fn selected_entry(&self) -> Option<&files_core::entry::Entry> {
@@ -208,6 +279,7 @@ impl TabState {
                 self.first = 0;
                 self.selected = None;
                 self.selected_path = None;
+                self.marked.clear();
                 self.error = None;
                 true
             }

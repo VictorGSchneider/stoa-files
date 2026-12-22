@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "app", "gui", "sift"]
+members = ["core", "ops", "app", "gui", "sift"]
 
 [profile.release]
 lto = true

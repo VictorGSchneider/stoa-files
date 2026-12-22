@@ -1,7 +1,9 @@
+pub mod apps;
 pub mod columns;
 pub mod config;
 pub mod entry;
 pub mod footprint;
+pub mod fsx;
 pub mod inspect;
 pub mod listing;
 pub mod mime;

@@ -65,7 +65,7 @@ fn main() {
     type Step = Box<dyn Fn(&AppWindow)>;
     let steps: Vec<Step> = vec![
         Box::new(|ui| {
-            ui.invoke_select(2);
+            ui.invoke_select(2, false, false);
         }),
         Box::new(move |ui| save(ui, &format!("{out}/list.png"))),
         Box::new(|ui| ui.invoke_set_mode(1)),

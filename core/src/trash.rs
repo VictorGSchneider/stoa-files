@@ -127,6 +127,20 @@ pub fn trash_into(path: &Path, bin: &Path) -> std::io::Result<PathBuf> {
     unreachable!()
 }
 
+/// Takes `in_bin` (a path inside a Trash's `files/`) back to `to`, which
+/// must be free, and drops its `.trashinfo`.
+pub fn restore(in_bin: &Path, to: &Path) -> std::io::Result<()> {
+    crate::fsx::rename_noreplace(in_bin, to)?;
+    if let (Some(files), Some(name)) = (in_bin.parent(), in_bin.file_name())
+        && let Some(bin) = files.parent()
+    {
+        let mut info = name.to_owned();
+        info.push(".trashinfo");
+        let _ = std::fs::remove_file(bin.join("info").join(info));
+    }
+    Ok(())
+}
+
 /// Percent-encodes a path as the Trash spec wants (RFC 2396, `/` kept).
 pub fn encode_path(p: &Path) -> String {
     let mut s = String::new();
@@ -156,6 +170,13 @@ fn deletion_date() -> String {
             tm.tm_sec
         )
     }
+}
+
+/// The rclone remote `path` lives on, read from this process's mounts.
+pub fn rclone_remote_of(path: &Path) -> Option<String> {
+    let abs = std::path::absolute(path).ok()?;
+    let info = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+    rclone_remote(&info, &abs)
 }
 
 /// The rclone remote whose mount holds `path` (deepest mount wins).

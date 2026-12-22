@@ -104,3 +104,40 @@ fn a_drive_remote_trashes_unless_told_not_to() {
     assert!(!remote_has_trash(conf, "box"));
     assert!(!remote_has_trash(conf, "missing"));
 }
+
+#[test]
+fn restore_puts_it_back_and_drops_the_trashinfo() {
+    let t = tempfile::tempdir().unwrap();
+    let f = t.path().join("note.txt");
+    std::fs::write(&f, "x").unwrap();
+    let bin = t.path().join("bin");
+    let in_bin = files_core::trash::trash_into(&f, &bin).unwrap();
+    files_core::trash::restore(&in_bin, &f).unwrap();
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "x");
+    assert!(!bin.join("info/note.txt.trashinfo").exists());
+    assert!(!in_bin.exists());
+}
+
+#[test]
+fn restore_never_replaces_what_took_the_place() {
+    let t = tempfile::tempdir().unwrap();
+    let f = t.path().join("a");
+    std::fs::write(&f, "old").unwrap();
+    let in_bin = files_core::trash::trash_into(&f, &t.path().join("bin")).unwrap();
+    std::fs::write(&f, "new").unwrap();
+    assert!(files_core::trash::restore(&in_bin, &f).is_err());
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "new");
+    assert!(in_bin.exists());
+}
+
+#[test]
+fn rename_noreplace_refuses_a_taken_name() {
+    let t = tempfile::tempdir().unwrap();
+    let (a, b) = (t.path().join("a"), t.path().join("b"));
+    std::fs::write(&a, "a").unwrap();
+    std::fs::write(&b, "b").unwrap();
+    assert!(files_core::fsx::rename_noreplace(&a, &b).is_err());
+    std::fs::remove_file(&b).unwrap();
+    files_core::fsx::rename_noreplace(&a, &b).unwrap();
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "a");
+}
