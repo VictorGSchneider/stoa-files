@@ -95,3 +95,16 @@ fn owner_names() {
     assert_eq!(group_name(0), "root");
     assert_eq!(user_name(4_000_000_000), "4000000000");
 }
+
+#[test]
+fn folders_show_their_item_count() {
+    use files_core::columns::{ColumnId, cell};
+    let t = tempfile::tempdir().unwrap();
+    let mut e = files_core::entry::Entry::from_path(t.path());
+    assert_eq!(cell(ColumnId::Size, &e), "");
+    e.items = Some(1);
+    assert_eq!(cell(ColumnId::Size, &e), "1 item");
+    e.items = Some(12);
+    assert_eq!(cell(ColumnId::Size, &e), "12 items");
+    assert_eq!(cell(ColumnId::Items, &e), "12");
+}

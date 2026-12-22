@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 files-core = { path = "../core" }
+libc = "0.2.192"
 inotify = "0.11.5"
 
 [dev-dependencies]

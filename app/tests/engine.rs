@@ -270,3 +270,27 @@ fn view_set_during_navigation_stays_with_its_folder() {
     assert_eq!(view_of(&b), files_core::view::ViewMode::List);
     assert_eq!(view_of(&a), files_core::view::ViewMode::Compact);
 }
+
+#[test]
+fn folders_get_their_item_count_after_the_listing() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("d");
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    for n in ["a", "b", ".c"] {
+        std::fs::write(d.join("sub").join(n), b"").unwrap();
+    }
+    let (e, rx) = start(t.path());
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: d.clone(),
+    });
+    let ev = until(
+        &rx,
+        |e| matches!(e, Event::Changed { upsert, .. } if upsert.iter().any(|x| x.items.is_some())),
+    );
+    let Some(Event::Changed { upsert, .. }) = ev.last() else {
+        unreachable!()
+    };
+    let sub = upsert.iter().find(|x| x.display_name() == "sub").unwrap();
+    assert_eq!(sub.items, Some(3));
+}

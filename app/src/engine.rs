@@ -250,7 +250,9 @@ fn open(
             view,
         });
         let watcher = start_watch(&path, generation, &live, &stop);
+        let mut dirs = vec![];
         let result = read_dir(&path, BATCH, |entries| {
+            dirs.extend(entries.iter().filter(|e| e.is_dir()).cloned());
             current()
                 && out
                     .send(Event::Batch {
@@ -266,6 +268,9 @@ fn open(
         match result {
             Ok(()) => {
                 let _ = out.send(Event::DirDone { tab, generation });
+                if !remote_fs(&path) {
+                    count_items(dirs, tab, generation, &current, &out);
+                }
             }
             Err(e) => {
                 let _ = out.send(Event::DirError {
@@ -280,6 +285,51 @@ fn open(
             watch(ino, tab, generation, path, live, out);
         }
     });
+}
+
+/// Fills each folder's entry count and sends them as changes, 200 at a time.
+fn count_items(
+    mut dirs: Vec<Entry>,
+    tab: TabId,
+    generation: u64,
+    current: &dyn Fn() -> bool,
+    out: &Sender<Event>,
+) {
+    for chunk in dirs.chunks_mut(200) {
+        if !current() {
+            return;
+        }
+        for d in chunk.iter_mut() {
+            d.items = std::fs::read_dir(&d.path).ok().map(|rd| rd.count() as u32);
+        }
+        let upsert = chunk.to_vec();
+        let _ = out.send(Event::Changed {
+            tab,
+            generation,
+            upsert,
+            removed: vec![],
+        });
+    }
+}
+
+/// Network and FUSE file systems (rclone, sshfs, nfs, smb): listing each
+/// folder there can mean a download, so nothing is counted.
+fn remote_fs(path: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return true;
+    };
+    // SAFETY: statfs fills `st` from a valid C string.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+        return true;
+    }
+    const FUSE: i64 = 0x6573_5546;
+    const NFS: i64 = 0x6969;
+    const SMB: i64 = 0x517B;
+    const CIFS: i64 = 0xFF53_4D42;
+    const SMB2: i64 = 0xFE53_4D42;
+    matches!(st.f_type as i64, FUSE | NFS | SMB | CIFS | SMB2)
 }
 
 /// Registered before listing, so nothing that changes meanwhile is missed.

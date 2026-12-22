@@ -169,7 +169,10 @@ fn type_switch_matches_full_sort() {
 fn hiding_dotfiles_again_keeps_the_rest() {
     let mut r = Rows::new(&ViewConfig::default());
     r.extend(vec![ent(".x"), ent("a"), ent("b")]);
-    let on = ViewConfig { show_hidden: true, ..ViewConfig::default() };
+    let on = ViewConfig {
+        show_hidden: true,
+        ..ViewConfig::default()
+    };
     r.set_view(&on);
     r.set_view(&ViewConfig::default());
     assert_eq!(names(&r), ["a", "b"]);

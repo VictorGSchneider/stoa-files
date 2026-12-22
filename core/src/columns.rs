@@ -92,7 +92,11 @@ pub fn cell(col: ColumnId, e: &Entry) -> String {
         ColumnId::Name => e.display_name(),
         ColumnId::Size => {
             if e.is_dir() {
-                String::new()
+                match e.items {
+                    Some(1) => "1 item".into(),
+                    Some(n) => format!("{n} items"),
+                    None => String::new(),
+                }
             } else {
                 human_size(e.size)
             }
@@ -109,7 +113,8 @@ pub fn cell(col: ColumnId, e: &Entry) -> String {
             _ => crate::mime::mime_of(&e.name).into(),
         },
         ColumnId::Extension => extension(e),
-        ColumnId::DeepSize | ColumnId::Items => "—".into(),
+        ColumnId::Items => e.items.map_or_else(|| "—".into(), |n| n.to_string()),
+        ColumnId::DeepSize => "—".into(),
     }
 }
 
@@ -195,12 +200,14 @@ fn by(col: ColumnId, a: &Entry, b: &Entry) -> Ordering {
     let name = || natural_cmp(&a.name.to_string_lossy(), &b.name.to_string_lossy());
     let o = match col {
         ColumnId::Name => Ordering::Equal,
+        ColumnId::Size if a.is_dir() && b.is_dir() => a.items.cmp(&b.items),
         ColumnId::Size => a.size.cmp(&b.size),
         ColumnId::Modified => a.mtime.cmp(&b.mtime),
         ColumnId::Created => a.btime.cmp(&b.btime),
         ColumnId::Accessed => a.atime.cmp(&b.atime),
         ColumnId::Permissions => (a.mode & 0o7777).cmp(&(b.mode & 0o7777)),
-        ColumnId::DeepSize | ColumnId::Items => Ordering::Equal,
+        ColumnId::Items => a.items.cmp(&b.items),
+        ColumnId::DeepSize => Ordering::Equal,
         other => cell(other, a).cmp(&cell(other, b)),
     };
     o.then_with(name)

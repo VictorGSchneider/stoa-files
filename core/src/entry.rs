@@ -29,6 +29,8 @@ pub struct Entry {
     pub ino: u64,
     pub hidden: bool,
     pub error: Option<String>,
+    /// A folder's entry count, once counted (local disks only).
+    pub items: Option<u32>,
 }
 
 impl Entry {
@@ -65,6 +67,7 @@ impl Entry {
             ino: 0,
             hidden,
             error: None,
+            items: None,
         };
         let md = match std::fs::symlink_metadata(p) {
             Ok(m) => m,

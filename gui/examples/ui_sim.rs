@@ -624,7 +624,12 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             Box::new(|ui, _| {
                 expect(
                     !ui.get_menu_hidden() && ui.get_total() == 5 && ui.get_rows().row_count() == 5,
-                    format!("Ctrl+H: hidden {} total {} rows {}", ui.get_menu_hidden(), ui.get_total(), ui.get_rows().row_count()),
+                    format!(
+                        "Ctrl+H: hidden {} total {} rows {}",
+                        ui.get_menu_hidden(),
+                        ui.get_total(),
+                        ui.get_rows().row_count()
+                    ),
                 )
             }),
         ),
@@ -897,7 +902,10 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             }),
             Box::new(|ui, _| {
                 shot(ui, "settings");
-                expect(ui.global::<stoa_files::Theme>().get_phosphor(), "phosphor still off".into())
+                expect(
+                    ui.global::<stoa_files::Theme>().get_phosphor(),
+                    "phosphor still off".into(),
+                )
             }),
         ),
         (
@@ -906,7 +914,12 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                 click(ui, 700.0, 200.0);
                 key(ui, Key::Escape);
             }),
-            Box::new(|ui, _| expect(!ui.global::<stoa_files::Theme>().get_phosphor(), "phosphor still on".into())),
+            Box::new(|ui, _| {
+                expect(
+                    !ui.global::<stoa_files::Theme>().get_phosphor(),
+                    "phosphor still on".into(),
+                )
+            }),
         ),
         (
             "End then Home keys",
