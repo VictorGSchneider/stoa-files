@@ -1139,6 +1139,27 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             }),
         ),
         (
+            "Tab in the path bar completes a folder",
+            Box::new(|ui, c| {
+                ctrl(ui, "l");
+                type_str(ui, &format!("{}/al", c.home.display()));
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_path_suggest().row_count() > 0,
+                    "no suggestions".into(),
+                )
+            }),
+        ),
+        (
+            "(and Enter goes there)",
+            Box::new(|ui, _| {
+                key(ui, Key::Tab);
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, c| expect(path(ui) == c.home.join("Alpha").to_string_lossy(), path(ui))),
+        ),
+        (
             "a path bar button goes to that folder",
             Box::new(|ui, _| {
                 key(ui, Key::Escape);

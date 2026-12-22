@@ -28,13 +28,14 @@ pub struct SortSpec {
 }
 
 pub fn human_size(n: u64) -> String {
-    if n < 1024 {
+    let (k, names) = crate::units::scale();
+    if (n as f64) < k {
         return format!("{n} B");
     }
     let mut v = n as f64;
-    for unit in ["KiB", "MiB", "GiB", "TiB", "PiB"] {
-        v /= 1024.0;
-        if v < 1024.0 {
+    for unit in names {
+        v /= k;
+        if v < k {
             return format!("{v:.1} {unit}");
         }
     }

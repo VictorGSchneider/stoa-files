@@ -594,13 +594,14 @@ pub fn tag(e: &files_core::entry::Entry) -> &'static str {
 
 /// Sizes in four characters or so: "26B", "1.7K", "217K", "3.0M".
 pub fn short_size(n: u64) -> String {
+    let (k, _) = files_core::units::scale();
     let mut v = n as f64;
-    if n < 1024 {
+    if v < k {
         return format!("{n}B");
     }
     for unit in ["K", "M", "G", "T"] {
-        v /= 1024.0;
-        if v < 1024.0 || unit == "T" {
+        v /= k;
+        if v < k || unit == "T" {
             return if v < 10.0 {
                 format!("{v:.1}{unit}")
             } else {
@@ -832,4 +833,32 @@ impl SideTree {
             self.under(s, depth + 1, out);
         }
     }
+}
+
+/// Folders that complete a typed path: inside the typed parent, starting
+/// with the last part (case ignored); dotfolders only when it starts with a dot.
+pub fn complete_dirs(typed: &str) -> Vec<PathBuf> {
+    let Some(cut) = typed.rfind('/') else {
+        return vec![];
+    };
+    let (parent, part) = (&typed[..=cut], typed[cut + 1..].to_lowercase());
+    let Ok(rd) = std::fs::read_dir(parent) else {
+        return vec![];
+    };
+    let mut out: Vec<PathBuf> = rd
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            n.starts_with(&part) && (part.starts_with('.') || !n.starts_with('.'))
+        })
+        .map(|e| e.path())
+        .collect();
+    out.sort_by_key(|p| {
+        p.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase()
+    });
+    out
 }

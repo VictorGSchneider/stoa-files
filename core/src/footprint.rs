@@ -444,18 +444,19 @@ pub fn squarify(
     out
 }
 
-/// Sizes as Footprint writes them: "12 KiB", "3.4 GiB".
+/// Sizes as Footprint writes them: "12 KiB", "3.4 GiB" (or kB, GB).
 pub fn human(n: f64) -> String {
+    let (k, names) = crate::units::scale();
     let mut n = n.abs();
-    for unit in ["B", "KiB", "MiB", "GiB"] {
-        if n < 1024.0 {
-            return if unit == "B" || unit == "KiB" || n >= 100.0 {
+    for unit in ["B", names[0], names[1], names[2]] {
+        if n < k {
+            return if unit == "B" || unit == names[0] || n >= 100.0 {
                 format!("{n:.0} {unit}")
             } else {
                 format!("{n:.1} {unit}")
             };
         }
-        n /= 1024.0;
+        n /= k;
     }
-    format!("{n:.1} TiB")
+    format!("{n:.1} {}", names[3])
 }

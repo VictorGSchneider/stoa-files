@@ -63,6 +63,8 @@ struct App {
     /// The sidebar tree: open folders, the lines on screen, and whether it is off.
     side: crate::state::SideTree,
     flat_side: bool,
+    /// Folders visited, for the palette and the path bar.
+    hist: Option<files_core::history::History>,
 }
 
 mod drag;
@@ -169,6 +171,7 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         spring: slint::Timer::default(),
         side: Default::default(),
         flat_side: files_core::config::Config::load().flat_sidebar,
+        hist: files_core::history::History::open(&state_dir().join("views.db")).ok(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -360,6 +363,34 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.on_side_toggle(|i| {
         with(|a| a.side_toggle(i as usize));
     });
+    ui.on_path_typed(|text| {
+        with(|a| {
+            let text = text.to_string();
+            let mut out: Vec<PathBuf> = match &a.hist {
+                Some(h) => h.top(
+                    &text,
+                    if text.is_empty() { 6 } else { 4 },
+                    files_core::history::now(),
+                ),
+                None => vec![],
+            };
+            for p in crate::state::complete_dirs(&text) {
+                if out.len() >= 8 {
+                    break;
+                }
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+            if let Some(ui) = a.ui.upgrade() {
+                let v: Vec<SharedString> = out
+                    .iter()
+                    .map(|p| p.to_string_lossy().as_ref().into())
+                    .collect();
+                ui.set_path_suggest(ModelRc::new(VecModel::from(v)));
+            }
+        });
+    });
     ui.on_op_cancel(|| {
         with(|a| a.op_cancel());
     });
@@ -473,6 +504,7 @@ impl App {
         let id = self.next_id;
         self.next_id += 1;
         self.tabs.push((id, TabState::new(path.clone())));
+        self.visit(&path);
         self.current = self.tabs.len() - 1;
         self.engine.send(Command::OpenDir { tab: id, path });
         self.refresh();
@@ -523,6 +555,7 @@ impl App {
         self.close_columns();
         let id = self.id();
         self.tab_mut().navigate(path.clone());
+        self.visit(&path);
         self.engine.send(Command::OpenDir { tab: id, path });
     }
 
@@ -541,6 +574,7 @@ impl App {
         let id = self.id();
         let t = self.tab_mut();
         if let Some(p) = if back { t.go_back() } else { t.go_forward() } {
+            self.visit(&p);
             self.engine.send(Command::OpenDir { tab: id, path: p });
         }
     }
@@ -593,10 +627,17 @@ impl App {
         self.refresh();
     }
 
+    fn visit(&self, p: &std::path::Path) {
+        if let Some(h) = &self.hist {
+            h.visit(p, files_core::history::now());
+        }
+    }
+
     fn open_column(&mut self, path: PathBuf) {
         let id = self.next_id;
         self.next_id += 1;
         self.tab_mut().open_child(id, path.clone());
+        self.visit(&path);
         self.engine.send(Command::OpenDir { tab: id, path });
         self.refresh();
     }
@@ -721,6 +762,13 @@ impl App {
         let mut all: Vec<(String, Action)> = vec![];
         for p in &self.places {
             all.push((format!("Go to {}", p.name), Action::Go(p.path.clone())));
+        }
+        if let Some(h) = &self.hist {
+            for p in h.top("", 30, files_core::history::now()) {
+                if !self.places.iter().any(|x| x.path == p) {
+                    all.push((format!("Go to {}", p.to_string_lossy()), Action::Go(p)));
+                }
+            }
         }
         for (i, (_, t)) in self.tabs.iter().enumerate() {
             all.push((format!("Tab: {}", t.cur.to_string_lossy()), Action::Tab(i)));
