@@ -25,6 +25,13 @@ pub struct TabState {
     pub children: Vec<Column>,
     /// The column with the keyboard: 0 is this tab's own folder.
     pub focus: usize,
+    /// List view: folders expanded in place, each with its own listing.
+    pub open: Vec<Branch>,
+}
+
+pub struct Branch {
+    pub id: files_app::engine::TabId,
+    pub tab: TabState,
 }
 
 pub struct Column {
@@ -57,6 +64,7 @@ impl TabState {
             error: None,
             children: vec![],
             focus: 0,
+            open: vec![],
         }
     }
 
@@ -97,10 +105,10 @@ impl TabState {
     }
 
     pub fn child_mut(&mut self, id: files_app::engine::TabId) -> Option<&mut TabState> {
-        self.children
-            .iter_mut()
-            .find(|c| c.id == id)
-            .map(|c| &mut c.tab)
+        if let Some(k) = self.children.iter().position(|c| c.id == id) {
+            return Some(&mut self.children[k].tab);
+        }
+        self.branch_mut(id)
     }
 
     /// The cursor lands on row `i` of column `k`: the columns after it close,
@@ -147,12 +155,135 @@ impl TabState {
     /// A new folder: every child column goes.
     pub fn reset_columns(&mut self) -> Vec<files_app::engine::TabId> {
         self.focus = 0;
-        self.children.drain(..).map(|c| c.id).collect()
+        let mut ids: Vec<_> = self.children.drain(..).map(|c| c.id).collect();
+        ids.extend(self.open.drain(..).map(|b| b.id));
+        ids
     }
 
     /// The deepest folder open: what the path bar shows in the columns view.
     pub fn deepest(&self) -> &std::path::Path {
         self.children.last().map_or(&self.cur, |c| &c.tab.cur)
+    }
+
+    /// Rows on screen in order: (0 = own rows, k = branch k-1, row, depth).
+    fn flat(&self) -> Vec<(usize, usize, usize)> {
+        let mut out = Vec::with_capacity(self.rows.len());
+        self.level(0, 0, &mut out);
+        out
+    }
+
+    fn level(&self, owner: usize, depth: usize, out: &mut Vec<(usize, usize, usize)>) {
+        let rows = if owner == 0 {
+            &self.rows
+        } else {
+            &self.open[owner - 1].tab.rows
+        };
+        for r in 0..rows.len() {
+            out.push((owner, r, depth));
+            if let Some(e) = rows.entry(r).filter(|e| e.is_dir())
+                && let Some(k) = self.open.iter().position(|b| b.tab.cur == e.path)
+            {
+                self.level(k + 1, depth + 1, out);
+            }
+        }
+    }
+
+    fn owner_rows(&self, owner: usize) -> &Rows {
+        if owner == 0 {
+            &self.rows
+        } else {
+            &self.open[owner - 1].tab.rows
+        }
+    }
+
+    /// How many rows are on the list, expanded folders included.
+    pub fn len(&self) -> usize {
+        if self.open.is_empty() {
+            self.rows.len()
+        } else {
+            self.flat().len()
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Row `i` of the list and how deep it sits.
+    pub fn at(&self, i: usize) -> Option<(&files_core::entry::Entry, usize)> {
+        if self.open.is_empty() {
+            return self.rows.entry(i).map(|e| (e, 0));
+        }
+        let (o, r, d) = *self.flat().get(i)?;
+        self.owner_rows(o).entry(r).map(|e| (e, d))
+    }
+
+    fn at_entry(&self, i: usize) -> Option<&files_core::entry::Entry> {
+        self.at(i).map(|x| x.0)
+    }
+
+    fn index_of(&self, p: &std::path::Path) -> Option<usize> {
+        if self.open.is_empty() {
+            return self.rows.index_of(p);
+        }
+        self.flat()
+            .iter()
+            .position(|&(o, r, _)| self.owner_rows(o).entry(r).is_some_and(|e| e.path == p))
+    }
+
+    /// Rows `first..first+count`: (cells, depth, entry).
+    pub fn window(
+        &self,
+        first: usize,
+        count: usize,
+    ) -> Vec<(Vec<String>, usize, &files_core::entry::Entry)> {
+        if self.open.is_empty() {
+            return self
+                .rows
+                .window(first, count)
+                .into_iter()
+                .enumerate()
+                .filter_map(|(k, c)| self.rows.entry(first + k).map(|e| (c, 0, e)))
+                .collect();
+        }
+        let flat = self.flat();
+        flat.iter()
+            .skip(first)
+            .take(count)
+            .filter_map(|&(o, r, d)| {
+                let rows = self.owner_rows(o);
+                let c = rows.window(r, 1).into_iter().next()?;
+                rows.entry(r).map(|e| (c, d, e))
+            })
+            .collect()
+    }
+
+    pub fn expand(&mut self, id: files_app::engine::TabId, path: PathBuf) {
+        let mut tab = TabState::new(path);
+        tab.view = self.view.clone();
+        tab.rows = Rows::new(&self.view);
+        self.open.push(Branch { id, tab });
+    }
+
+    pub fn is_expanded(&self, p: &std::path::Path) -> bool {
+        self.open.iter().any(|b| b.tab.cur == p)
+    }
+
+    /// Closes `p` and everything expanded inside it; their listing ids.
+    pub fn collapse(&mut self, p: &std::path::Path) -> Vec<files_app::engine::TabId> {
+        let (gone, keep): (Vec<Branch>, Vec<Branch>) = std::mem::take(&mut self.open)
+            .into_iter()
+            .partition(|b| b.tab.cur.starts_with(p));
+        self.open = keep;
+        self.reselect();
+        gone.into_iter().map(|b| b.id).collect()
+    }
+
+    pub fn branch_mut(&mut self, id: files_app::engine::TabId) -> Option<&mut TabState> {
+        self.open
+            .iter_mut()
+            .find(|b| b.id == id)
+            .map(|b| &mut b.tab)
     }
 
     pub fn select(&mut self, i: usize) {
@@ -163,14 +294,14 @@ impl TabState {
 
     pub fn put_cursor(&mut self, i: usize) {
         self.selected = Some(i);
-        self.selected_path = self.rows.entry(i).map(|e| e.path.clone());
+        self.selected_path = self.at_entry(i).map(|e| e.path.clone());
     }
 
     /// Keeps the first row on screen inside the list after it shrank
     /// (dotfiles hidden, files deleted): the last page stays full.
     pub fn clamp_first(&mut self, capacity: usize, per_row: usize) {
         let per = per_row.max(1);
-        let last_page = self.rows.len().saturating_sub(capacity.max(1));
+        let last_page = self.len().saturating_sub(capacity.max(1));
         let first = self.first.min(last_page.div_ceil(per) * per);
         self.first = first / per * per;
     }
@@ -182,7 +313,7 @@ impl TabState {
         {
             self.marked.insert(p);
         }
-        if let Some(p) = self.rows.entry(i).map(|e| e.path.clone())
+        if let Some(p) = self.at_entry(i).map(|e| e.path.clone())
             && !self.marked.remove(&p)
         {
             self.marked.insert(p);
@@ -195,14 +326,14 @@ impl TabState {
     pub fn extend_to(&mut self, i: usize) {
         let (a, b) = (self.anchor.min(i), self.anchor.max(i));
         self.marked = (a..=b)
-            .filter_map(|k| self.rows.entry(k).map(|e| e.path.clone()))
+            .filter_map(|k| self.at_entry(k).map(|e| e.path.clone()))
             .collect();
         self.put_cursor(i);
     }
 
     pub fn mark_all(&mut self) {
-        self.marked = (0..self.rows.len())
-            .filter_map(|k| self.rows.entry(k).map(|e| e.path.clone()))
+        self.marked = (0..self.len())
+            .filter_map(|k| self.at_entry(k).map(|e| e.path.clone()))
             .collect();
     }
 
@@ -228,14 +359,14 @@ impl TabState {
         let mut v: Vec<(usize, PathBuf)> = self
             .marked
             .iter()
-            .filter_map(|p| Some((self.rows.index_of(p)?, p.clone())))
+            .filter_map(|p| Some((self.index_of(p)?, p.clone())))
             .collect();
         v.sort();
         v.into_iter().map(|x| x.1).collect()
     }
 
     pub fn selected_entry(&self) -> Option<&files_core::entry::Entry> {
-        self.selected.and_then(|i| self.rows.entry(i))
+        self.selected.and_then(|i| self.at_entry(i))
     }
 
     /// Selects `path`, now or as soon as the folder lists it (after a rename).
@@ -245,10 +376,7 @@ impl TabState {
     }
 
     fn reselect(&mut self) {
-        self.selected = self
-            .selected_path
-            .as_deref()
-            .and_then(|p| self.rows.index_of(p));
+        self.selected = self.selected_path.as_deref().and_then(|p| self.index_of(p));
     }
 
     /// The view after a click on visible column `i`: same column flips the direction.
@@ -267,6 +395,9 @@ impl TabState {
     }
 
     pub fn set_view(&mut self, v: ViewConfig) {
+        for b in &mut self.open {
+            b.tab.set_view(v.clone());
+        }
         self.rows.set_view(&v);
         self.view = v;
         self.reselect();
@@ -577,7 +708,10 @@ pub fn preview(path: &std::path::Path, max_w: u32, max_h: u32) -> Option<(u32, u
 pub fn crumbs(p: &std::path::Path) -> Vec<(String, PathBuf)> {
     p.ancestors()
         .map(|a| {
-            let label = a.file_name().map_or_else(|| a.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+            let label = a.file_name().map_or_else(
+                || a.to_string_lossy().into_owned(),
+                |n| n.to_string_lossy().into_owned(),
+            );
             (label, a.to_path_buf())
         })
         .collect::<Vec<_>>()
@@ -590,8 +724,12 @@ pub fn crumbs(p: &std::path::Path) -> Vec<(String, PathBuf)> {
 /// padding): it goes before the first column whose middle is right of `x`.
 pub fn drop_column(v: &ViewConfig, from: usize, x: f32) -> ViewConfig {
     let mut out = v.clone();
-    let vis: Vec<usize> = (0..out.columns.len()).filter(|&k| out.columns[k].visible).collect();
-    let Some(&src) = vis.get(from) else { return out };
+    let vis: Vec<usize> = (0..out.columns.len())
+        .filter(|&k| out.columns[k].visible)
+        .collect();
+    let Some(&src) = vis.get(from) else {
+        return out;
+    };
     let mut edge = 8.0;
     let mut to = vis.len();
     for (n, &k) in vis.iter().enumerate() {
@@ -604,7 +742,9 @@ pub fn drop_column(v: &ViewConfig, from: usize, x: f32) -> ViewConfig {
     }
     let col = out.columns.remove(src);
     // Where visible slot `to` now sits among all columns.
-    let vis: Vec<usize> = (0..out.columns.len()).filter(|&k| out.columns[k].visible).collect();
+    let vis: Vec<usize> = (0..out.columns.len())
+        .filter(|&k| out.columns[k].visible)
+        .collect();
     let to = if to > from { to - 1 } else { to };
     let at = vis.get(to).copied().unwrap_or(out.columns.len());
     out.columns.insert(at, col);

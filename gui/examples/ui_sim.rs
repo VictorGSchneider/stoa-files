@@ -589,6 +589,27 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             Box::new(|ui, _| expect(!ui.get_panel_open(), "panel open".into())),
         ),
         (
+            "a folder's arrow expands it in place",
+            Box::new(|ui, _| click(ui, 204.0, row_y(0))),
+            Box::new(|ui, _| {
+                let r = ui.get_rows().row_data(0).unwrap();
+                expect(
+                    r.expanded,
+                    format!("not expanded; total {}", ui.get_total()),
+                )
+            }),
+        ),
+        (
+            "the arrow again collapses it",
+            Box::new(|ui, _| click(ui, 204.0, row_y(0))),
+            Box::new(|ui, _| {
+                expect(
+                    !ui.get_rows().row_data(0).unwrap().expanded,
+                    "still expanded".into(),
+                )
+            }),
+        ),
+        (
             "menu: New folder",
             Box::new(|ui, _| {
                 right(ui, LIST_X, row_y(3));
@@ -936,7 +957,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                 key(ui, Key::Return);
             }),
             Box::new(|_, c| {
-                let made = std::fs::read_dir(&c.big).map_or(false, |rd| {
+                let made = std::fs::read_dir(&c.big).is_ok_and(|rd| {
                     rd.flatten()
                         .any(|e| e.file_name().to_string_lossy().starts_with("New folder"))
                 });
@@ -962,8 +983,13 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                 release(ui, at(700.0, 120.0));
             }),
             Box::new(|ui, _| {
-                let c: Vec<String> = (0..ui.get_columns().row_count()).map(|i| ui.get_columns().row_data(i).unwrap().title.to_string()).collect();
-                expect(c.first().is_some_and(|t| t != "Name") && c.contains(&"Name".to_string()), format!("{c:?}"))
+                let c: Vec<String> = (0..ui.get_columns().row_count())
+                    .map(|i| ui.get_columns().row_data(i).unwrap().title.to_string())
+                    .collect();
+                expect(
+                    c.first().is_some_and(|t| t != "Name") && c.contains(&"Name".to_string()),
+                    format!("{c:?}"),
+                )
             }),
         ),
         (

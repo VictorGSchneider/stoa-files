@@ -4,7 +4,7 @@ import { Theme } from "theme.slint";
 import { TipArea } from "tip.slint";
 
 export struct ColumnHeader { title: string, width: length, sorted: bool, desc: bool }
-export struct Row { cells: [string], is-dir: bool, selected: bool }
+export struct Row { cells: [string], is-dir: bool, selected: bool, depth: int, expanded: bool }
 
 export component FileList inherits Rectangle {
     in property <[ColumnHeader]> columns;
@@ -15,6 +15,7 @@ export component FileList inherits Rectangle {
     callback scrolled(int);
     callback activate(int);
     callback select(int, bool, bool); // row, ctrl, shift
+    callback toggle(int); // a folder's arrow: expand or collapse
     callback context(length, length);
     callback sort(int);
     /// A header dragged to `x`, in header coordinates.
@@ -83,9 +84,10 @@ export component FileList inherits Rectangle {
         background: row.selected ? Theme.accent : (Math.mod(first + r, 2) == 0 ? Theme.bg : Theme.bg-dark);
         HorizontalLayout {
             padding-left: 8px;
+            Rectangle { width: row.depth * 16px; }
             for c[i] in row.cells: Text {
-                width: i < columns.length ? columns[i].width : 0px;
-                text: (i == 0 && row.is-dir ? "▸ " : "") + c;
+                width: i < columns.length ? columns[i].width - (i == 0 ? row.depth * 16px : 0px) : 0px;
+                text: (i == 0 && row.is-dir ? (row.expanded ? "▾ " : "▸ ") : "") + c;
                 color: row.selected ? Theme.on-accent : (i == 0 && row.is-dir ? Theme.folder : (i == 0 ? Theme.fg : Theme.fg-dim));
                 font-family: i == 0 ? Theme.ui-font : Theme.mono-font; font-size: Theme.font-size - (i == 0 ? 0px : 2px);
                 vertical-alignment: center; overflow: elide;
@@ -96,6 +98,11 @@ export component FileList inherits Rectangle {
                 if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { select(first + r, false, false); context(parent.x + self.mouse-x, parent.y + self.mouse-y); } }
             double-clicked => { activate(first + r); }
         scroll-event(e) => { scrolled(e.delta-y < 0 ? first + 3 : first - 3); accept }
+        }
+        if row.is-dir: TipArea {
+            x: 6px + row.depth * 16px; width: 18px;
+            tip: row.expanded ? "Collapse (←)" : "Show what is inside, here (→)";
+            clicked => { toggle(first + r); }
         }
     }
 

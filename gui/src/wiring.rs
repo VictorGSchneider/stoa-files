@@ -269,7 +269,12 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.on_go_crumb(|i| {
         with(|a| {
             let t = a.tab();
-            let shown = if t.view.mode == ViewMode::Columns { t.deepest() } else { &t.cur }.to_path_buf();
+            let shown = if t.view.mode == ViewMode::Columns {
+                t.deepest()
+            } else {
+                &t.cur
+            }
+            .to_path_buf();
             if let Some((_, p)) = crate::state::crumbs(&shown).into_iter().nth(i as usize) {
                 a.go(p);
             }
@@ -280,6 +285,9 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
             let v = crate::state::drop_column(&a.tab().view, i as usize, x);
             a.set_view(v)
         });
+    });
+    ui.on_toggle(|i| {
+        with(|a| a.toggle_tree(i as usize));
     });
     ui.on_op_cancel(|| {
         with(|a| a.op_cancel());
@@ -411,6 +419,28 @@ impl App {
         self.refresh();
     }
 
+    /// A folder's arrow in the list: expand it in place, or collapse it.
+    fn toggle_tree(&mut self, i: usize) {
+        let Some((e, _)) = self.tab().at(i) else {
+            return;
+        };
+        if !e.is_dir() {
+            return;
+        }
+        let path = e.path.clone();
+        if self.tab().is_expanded(&path) {
+            for id in self.tab_mut().collapse(&path) {
+                self.engine.send(Command::CloseTab { tab: id });
+            }
+        } else {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.tab_mut().expand(id, path.clone());
+            self.engine.send(Command::OpenDir { tab: id, path });
+        }
+        self.refresh();
+    }
+
     /// Child columns go when the tab moves to another folder.
     fn close_columns(&mut self) {
         for id in self.tab_mut().reset_columns() {
@@ -451,7 +481,7 @@ impl App {
     }
 
     fn activate(&mut self, i: usize) {
-        let Some(e) = self.tab().rows.entry(i) else {
+        let Some(e) = self.tab().at(i).map(|x| x.0) else {
             return;
         };
         let (path, dir) = (e.path.clone(), e.is_dir());
@@ -611,7 +641,7 @@ impl App {
         let cap = self.capacity;
         let per = self.per_row.max(1);
         let t = self.tab_mut();
-        let max_first = t.rows.len().saturating_sub(cap).div_ceil(per) * per;
+        let max_first = t.len().saturating_sub(cap).div_ceil(per) * per;
         t.first = (first.min(max_first) / per) * per;
         self.refresh();
     }
@@ -711,10 +741,10 @@ impl App {
     fn select_move(&mut self, delta: isize) {
         let cap = self.capacity;
         let t = self.tab_mut();
-        if t.rows.is_empty() {
+        if t.is_empty() {
             return;
         }
-        let last = t.rows.len() - 1;
+        let last = t.len() - 1;
         let cur = t.selected.map_or(0, |s| s as isize + delta);
         let s = cur.clamp(0, last as isize) as usize;
         t.select(s);
@@ -833,6 +863,37 @@ impl App {
             self.select_move(-(self.per_row as isize));
         } else if is(Key::DownArrow) || (plain && text == "j") {
             self.select_move(self.per_row as isize);
+        } else if is(Key::RightArrow) && self.per_row == 1 && self.tab().view.mode == ViewMode::List
+        {
+            if let Some(i) = self.tab().selected
+                && self
+                    .tab()
+                    .at(i)
+                    .is_some_and(|(e, _)| e.is_dir() && !self.tab().is_expanded(&e.path))
+            {
+                self.toggle_tree(i);
+            }
+        } else if is(Key::LeftArrow) && self.per_row == 1 && self.tab().view.mode == ViewMode::List
+        {
+            let Some(i) = self.tab().selected else { return };
+            let Some((e, _)) = self.tab().at(i) else {
+                return;
+            };
+            let p = e.path.clone();
+            let target = if self.tab().is_expanded(&p) {
+                Some(p)
+            } else {
+                p.parent()
+                    .filter(|q| self.tab().is_expanded(q))
+                    .map(PathBuf::from)
+            };
+            if let Some(dir) = target {
+                for id in self.tab_mut().collapse(&dir) {
+                    self.engine.send(Command::CloseTab { tab: id });
+                }
+                self.tab_mut().select_path(dir);
+                self.refresh();
+            }
         } else if (is(Key::LeftArrow) || (plain && text == "h")) && self.per_row > 1 {
             self.select_move(-1);
         } else if (is(Key::RightArrow) || (plain && text == "l")) && self.per_row > 1 {
@@ -1313,7 +1374,10 @@ impl App {
         let columns_view = t.view.mode == ViewMode::Columns;
         let shown = if columns_view { t.deepest() } else { &t.cur };
         ui.set_path(shown.to_string_lossy().as_ref().into());
-        let labels: Vec<SharedString> = crate::state::crumbs(&shown).into_iter().map(|c| c.0.into()).collect();
+        let labels: Vec<SharedString> = crate::state::crumbs(shown)
+            .into_iter()
+            .map(|c| c.0.into())
+            .collect();
         sync(ui.get_crumbs(), |m| ui.set_crumbs(m), labels);
         if columns_view {
             sync(
@@ -1364,11 +1428,10 @@ impl App {
             .collect();
         sync(ui.get_columns(), |m| ui.set_columns(m), cols);
         let rows: Vec<Row> = t
-            .rows
             .window(t.first, self.capacity)
             .into_iter()
             .enumerate()
-            .map(|(k, cells)| {
+            .map(|(k, (cells, depth, e))| {
                 let i = t.first + k;
                 Row {
                     cells: ModelRc::new(VecModel::from(
@@ -1377,13 +1440,15 @@ impl App {
                             .map(SharedString::from)
                             .collect::<Vec<_>>(),
                     )),
-                    is_dir: t.rows.entry(i).is_some_and(|e| e.is_dir()),
+                    is_dir: e.is_dir(),
                     selected: t.selected == Some(i) || t.is_marked(i),
+                    depth: depth as i32,
+                    expanded: e.is_dir() && t.is_expanded(&e.path),
                 }
             })
             .collect();
         sync(ui.get_rows(), |m| ui.set_rows(m), rows);
-        ui.set_total(t.rows.len() as i32);
+        ui.set_total(t.len() as i32);
         ui.set_first(t.first as i32);
         let status = match &t.error {
             Some(e) => e.clone(),

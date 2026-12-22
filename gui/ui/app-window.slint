@@ -75,7 +75,7 @@ export component AppWindow inherits Window {
     callback back(); callback forward(); callback up();
     callback go(string);
     callback new-tab(); callback close-tab(int); callback switch-tab(int);
-    callback scrolled(int); callback activate(int); callback select(int, bool, bool);
+    callback scrolled(int); callback activate(int); callback select(int, bool, bool); callback toggle(int);
     callback sort(int); callback resize-column(int, length); callback resize-done(); callback go-place(int);
     callback key(string, bool, bool, bool); // text, ctrl, alt, shift
     callback capacity-changed(int);
@@ -229,7 +229,7 @@ export component AppWindow inherits Window {
               list := FileList {
                 visible: mode == 0;
                 columns: columns; rows: rows; total: total; first: first;
-                scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n, c, s) => { select(n, c, s); keys.focus(); } context(x, y) => { cm.show({x: x, y: y}); }
+                scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n, c, s) => { select(n, c, s); keys.focus(); } toggle(n) => { toggle(n); keys.focus(); } context(x, y) => { cm.show({x: x, y: y}); }
                 sort(n) => { sort(n); } drop-column(i, x) => { drop-column(i, x); } resize-column(i, w) => { resize-column(i, w); } resize-done => { resize-done(); }
               }
               grid := IconGrid {
