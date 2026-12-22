@@ -74,6 +74,8 @@ pub struct Report {
     pub undo: Undo,
     pub errors: Vec<String>,
     pub cancelled: bool,
+    /// Items that went to a cloud's own trash (rclone): undo cannot bring them back.
+    pub in_cloud_trash: Vec<PathBuf>,
 }
 
 /// How a job talks to whoever started it.

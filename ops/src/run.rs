@@ -117,7 +117,7 @@ impl Runner<'_> {
                     let abs = std::path::absolute(it).unwrap_or_else(|_| it.clone());
                     self.report.undo.trashed.push((abs, to));
                 }
-                Ok(Trashed::Remote(_)) => {}
+                Ok(Trashed::Remote(_)) => self.report.in_cloud_trash.push(it.clone()),
                 Err(e) => self.err(it, e),
             }
             self.item_done(it);
@@ -163,7 +163,7 @@ impl Runner<'_> {
                 Choice::Replace if src_dir && dst_dir => return self.merge(src, &target, mv),
                 Choice::Replace => match trash(&target) {
                     Ok(Trashed::Bin(to)) => self.report.undo.trashed.push((target.clone(), to)),
-                    Ok(Trashed::Remote(_)) => {}
+                    Ok(Trashed::Remote(_)) => self.report.in_cloud_trash.push(target.clone()),
                     Err(e) => return self.err(&target, e),
                 },
             }

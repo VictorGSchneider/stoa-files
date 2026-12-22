@@ -46,7 +46,15 @@ struct App {
     panel: RefCell<crate::panel::Panel>,
     /// What `:undo` can take back, newest last.
     undo: Vec<crate::command::Undo>,
+    ops: files_ops::Queue,
+    clip: Option<crate::clip::Clip>,
+    /// The running job: id, verb, item count.
+    job: Option<(files_ops::JobId, &'static str, usize)>,
+    /// Open with: the apps on offer and the file.
+    ow: (Vec<files_core::apps::App>, PathBuf),
 }
+
+mod ops;
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
@@ -114,6 +122,15 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.global::<crate::Theme>().set_phosphor(cfg.phosphor);
     let store = ViewStore::open(&state_dir().join("views.db")).expect("view store");
     let (engine, events) = Engine::start(store, cfg);
+    let (queue, op_events) = files_ops::Queue::start();
+    std::thread::spawn(move || {
+        for ev in op_events {
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|app| app.op_event(ev));
+            });
+        }
+    });
+    ui.set_can_paste(true);
     let app = App {
         ui: ui.as_weak(),
         engine: Rc::new(engine),
@@ -129,6 +146,10 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         pending: 0,
         panel: RefCell::default(),
         undo: vec![],
+        ops: queue,
+        clip: None,
+        job: None,
+        ow: (vec![], PathBuf::new()),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -182,9 +203,18 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.on_scrolled(|n| {
         with(|a| a.scroll_to(n.max(0) as usize));
     });
-    ui.on_select(|n| {
+    ui.on_select(|n, ctrl, shift| {
         with(|a| {
-            a.tab_mut().select(n as usize);
+            let (t, i) = (a.tab_mut(), n as usize);
+            if ctrl {
+                t.toggle_mark(i);
+            } else if shift {
+                t.extend_to(i);
+            } else if t.is_marked(i) {
+                t.put_cursor(i); // a click on the selection keeps it, for the menu
+            } else {
+                t.select(i);
+            }
             a.refresh();
         });
     });
@@ -229,6 +259,15 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     });
     ui.on_cmd_run(|s| {
         with(|a| a.command(&s));
+    });
+    ui.on_conflict_answer(|c, all| {
+        with(|a| a.conflict_answer(c, all));
+    });
+    ui.on_op_cancel(|| {
+        with(|a| a.op_cancel());
+    });
+    ui.on_ow_run(|i| {
+        with(|a| a.ow_run(i as usize));
     });
     ui.on_menu(|s| {
         with(|a| a.menu(&s));
@@ -685,11 +724,58 @@ impl App {
         if !ctrl && !alt && (text == ":" || text == "?" || text == " ") {
             if let Some(ui) = self.ui.upgrade() {
                 match text {
-                    ":" => later(&ui, |ui| ui.invoke_open_cmd()),
+                    ":" => later(&ui, |ui| ui.invoke_open_cmd("".into(), -1)),
                     "?" => ui.set_keys_open(!ui.get_keys_open()),
                     _ if ui.get_ql_open() => ui.set_ql_open(false),
                     _ => self.quick_look(),
                 }
+            }
+            return;
+        }
+        if ctrl && !alt {
+            let done = match text.to_ascii_lowercase().as_str() {
+                "a" if self.tab().view.mode != ViewMode::Columns => {
+                    self.tab_mut().mark_all();
+                    true
+                }
+                "c" => {
+                    self.copy_files(false);
+                    true
+                }
+                "x" => {
+                    self.copy_files(true);
+                    true
+                }
+                "v" => {
+                    self.paste();
+                    true
+                }
+                "z" => {
+                    if let Err(e) = self.undo_last() {
+                        self.status = e;
+                    }
+                    true
+                }
+                _ => false,
+            };
+            if done {
+                return self.refresh();
+            }
+        }
+        if !ctrl && !alt && is(Key::Delete) {
+            self.trash_selection();
+            return self.refresh();
+        }
+        if !ctrl && !alt && is(Key::F2) {
+            let name = self
+                .targets()
+                .first()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned());
+            if let (Some(n), Some(ui)) = (name, self.ui.upgrade()) {
+                later(&ui, move |ui| {
+                    ui.invoke_open_cmd(format!("mv {n}").into(), 3)
+                });
             }
             return;
         }
@@ -700,6 +786,8 @@ impl App {
         } else if (alt && is(Key::UpArrow)) || is(Key::Backspace) {
             self.up();
         } else if is(Key::Escape) {
+            self.focused_col_mut().clear_marks();
+            self.refresh();
             if let Some(ui) = self.ui.upgrade() {
                 later(&ui, |ui| ui.invoke_close_overlays());
             }
@@ -759,15 +847,6 @@ impl App {
 
     fn menu(&mut self, action: &str) {
         use files_core::columns::ColumnId;
-        let sel = {
-            let t = self.tab();
-            let c = if t.view.mode == ViewMode::Columns {
-                t.col(t.focus)
-            } else {
-                t
-            };
-            c.selected_entry().map(|e| e.path.clone())
-        };
         match action {
             "open" | "term" | "copy" => self.panel_action(action),
             "mkdir" => {
@@ -787,28 +866,11 @@ impl App {
                 }
                 self.panel_action("measure");
             }
-            "trash" => {
-                let Some(p) = sel else { return };
-                self.status = format!(
-                    "Moving {} to the Trash…",
-                    p.file_name().unwrap_or_default().to_string_lossy()
-                );
-                std::thread::spawn(move || {
-                    let msg = match files_core::trash::trash(&p) {
-                        Ok(files_core::trash::Trashed::Bin(_)) => "Moved to the Trash".to_string(),
-                        Ok(files_core::trash::Trashed::Remote(r)) => {
-                            format!("Moved to the {r} trash")
-                        }
-                        Err(e) => format!("Could not move it to the Trash: {e}"),
-                    };
-                    let _ = slint::invoke_from_event_loop(move || {
-                        with(|a| {
-                            a.status = msg;
-                            a.refresh();
-                        });
-                    });
-                });
-            }
+            "trash" => self.trash_selection(),
+            "cut" => self.copy_files(true),
+            "copy-files" => self.copy_files(false),
+            "paste" => self.paste(),
+            "open-with" => self.open_with(),
             "hidden" => {
                 let mut v = self.tab().view.clone();
                 v.show_hidden = !v.show_hidden;
@@ -917,13 +979,7 @@ impl App {
                 self.new_tab(to);
                 Ok(String::new())
             }
-            Cmd::Undo => {
-                let u = self.undo.pop().ok_or("nothing to undo")?;
-                c::undo(&u).map(|_| "Undone".to_string()).map_err(|e| {
-                    self.undo.push(u);
-                    e.to_string()
-                })
-            }
+            Cmd::Undo => self.undo_last(),
             Cmd::Sha(expected) => {
                 let f = need(&sel)?;
                 std::thread::spawn(move || {
@@ -1274,7 +1330,7 @@ impl App {
                             .collect::<Vec<_>>(),
                     )),
                     is_dir: t.rows.entry(i).is_some_and(|e| e.is_dir()),
-                    selected: t.selected == Some(i),
+                    selected: t.selected == Some(i) || t.is_marked(i),
                 }
             })
             .collect();

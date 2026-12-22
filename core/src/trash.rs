@@ -172,6 +172,13 @@ fn deletion_date() -> String {
     }
 }
 
+/// The rclone remote `path` lives on, read from this process's mounts.
+pub fn rclone_remote_of(path: &Path) -> Option<String> {
+    let abs = std::path::absolute(path).ok()?;
+    let info = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+    rclone_remote(&info, &abs)
+}
+
 /// The rclone remote whose mount holds `path` (deepest mount wins).
 pub fn rclone_remote(mountinfo: &str, path: &Path) -> Option<String> {
     let mut best: Option<(usize, String)> = None;

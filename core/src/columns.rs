@@ -41,7 +41,8 @@ pub fn human_size(n: u64) -> String {
     format!("{v:.1} EiB")
 }
 
-fn date(secs: i64) -> String {
+/// A local date and time, as the Modified column shows it.
+pub fn date(secs: i64) -> String {
     let t = secs as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r writes only into `tm`.

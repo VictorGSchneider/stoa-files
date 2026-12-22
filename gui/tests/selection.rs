@@ -6,7 +6,12 @@ use stoa_files::state::TabState;
 
 fn tab(names: &[&str]) -> TabState {
     let mut t = TabState::new(PathBuf::from("/x"));
-    t.apply(Event::DirStarted { tab: 1, generation: 1, path: "/x".into(), view: ViewConfig::default() });
+    t.apply(Event::DirStarted {
+        tab: 1,
+        generation: 1,
+        path: "/x".into(),
+        view: ViewConfig::default(),
+    });
     let entries = names
         .iter()
         .map(|n| {
@@ -16,7 +21,11 @@ fn tab(names: &[&str]) -> TabState {
             e
         })
         .collect();
-    t.apply(Event::Batch { tab: 1, generation: 1, entries });
+    t.apply(Event::Batch {
+        tab: 1,
+        generation: 1,
+        entries,
+    });
     t
 }
 fn p(n: &str) -> PathBuf {
@@ -53,6 +62,11 @@ fn ctrl_toggles_shift_extends_ctrl_a_marks_all() {
 fn a_new_folder_clears_the_marks() {
     let mut t = tab(&["a", "b"]);
     t.mark_all();
-    t.apply(Event::DirStarted { tab: 1, generation: 2, path: "/y".into(), view: ViewConfig::default() });
+    t.apply(Event::DirStarted {
+        tab: 1,
+        generation: 2,
+        path: "/y".into(),
+        view: ViewConfig::default(),
+    });
     assert!(t.targets().is_empty());
 }

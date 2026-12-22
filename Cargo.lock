@@ -4426,6 +4426,7 @@ version = "0.1.0"
 dependencies = [
  "files-app",
  "files-core",
+ "files-ops",
  "files-sift",
  "image",
  "libc",

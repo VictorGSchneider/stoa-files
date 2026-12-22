@@ -13,7 +13,7 @@ export component FileList inherits Rectangle {
     out property <int> capacity: max(1, floor((self.height - Theme.row-height) / Theme.row-height));
     callback scrolled(int);
     callback activate(int);
-    callback select(int);
+    callback select(int, bool, bool); // row, ctrl, shift
     callback context(length, length);
     callback sort(int);
     callback resize-column(int, length);
@@ -70,8 +70,8 @@ export component FileList inherits Rectangle {
             }
         }
         TouchArea {
-            clicked => { select(first + r); }
-            pointer-event(e) => { if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { select(first + r); context(parent.x + self.mouse-x, parent.y + self.mouse-y); } }
+            pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { select(first + r, e.modifiers.control, e.modifiers.shift); }
+                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { select(first + r, false, false); context(parent.x + self.mouse-x, parent.y + self.mouse-y); } }
             double-clicked => { activate(first + r); }
         scroll-event(e) => { scrolled(e.delta-y < 0 ? first + 3 : first - 3); accept }
         }

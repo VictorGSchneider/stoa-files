@@ -13,7 +13,7 @@ export component IconGrid inherits Rectangle {
     out property <int> capacity: per-row * max(1, floor(self.height / tile-h));
     callback scrolled(int);
     callback activate(int);
-    callback select(int);
+    callback select(int, bool, bool); // row, ctrl, shift
     callback context(length, length);
     background: Theme.bg;
     clip: true;
@@ -35,8 +35,8 @@ export component IconGrid inherits Rectangle {
             color: row.selected ? Theme.on-accent : (row.is-dir ? Theme.folder : Theme.fg);
         }
         t := TouchArea {
-            clicked => { select(first + k); }
-            pointer-event(e) => { if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { select(first + k); context(parent.x + self.mouse-x, parent.y + self.mouse-y); } }
+            pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { select(first + k, e.modifiers.control, e.modifiers.shift); }
+                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { select(first + k, false, false); context(parent.x + self.mouse-x, parent.y + self.mouse-y); } }
             double-clicked => { activate(first + k); }
             scroll-event(e) => { scrolled(e.delta-y < 0 ? first + per-row * 2 : first - per-row * 2); accept }
         }

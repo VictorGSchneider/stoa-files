@@ -5,6 +5,7 @@ import { MillerView, MCol, MRow } from "miller.slint";
 import { Panel, PanelData, KV, TileV, Seg, PlanRow, MoveRow } from "panel.slint";
 import { CommandLine, KeysSheet, QuickLook } from "extras.slint";
 import { Sidebar, PlaceItem } from "sidebar.slint";
+import { OpStrip, ConflictDialog, OpenWith } from "ops.slint";
 import { ColumnPicker, ColumnChoice, Palette } from "overlays.slint";
 export { Theme, ColumnHeader, Row, PlaceItem, ColumnChoice }
 
@@ -44,8 +45,13 @@ export component AppWindow inherits Window {
     in-out property <bool> keys-open;
     in-out property <bool> ql-open; in property <string> ql-title; in property <string> ql-sub; in property <[string]> ql-lines;
     in property <image> ql-picture; in property <bool> ql-has-picture;
-    public function open-cmd() { cmd-open = true; cmdline.open(); }
+    public function open-cmd(t: string, from: int) { cmd-open = true; cmdline.open(t, from); }
     in property <PanelData> panel;
+    in property <bool> op-busy; in property <string> op-text; in property <float> op-frac; callback op-cancel();
+    in-out property <bool> conflict-open; in property <string> conflict-title; in property <[string]> conflict-lines; in property <bool> conflict-dir;
+    callback conflict-answer(int, bool);
+    in-out property <bool> ow-open; in property <string> ow-title; in property <[string]> ow-items; callback ow-run(int);
+    in property <bool> can-paste;
     out property <length> m-col-width: miller.col-width;
     in property <int> total;
     in property <int> first;
@@ -62,7 +68,7 @@ export component AppWindow inherits Window {
     callback back(); callback forward(); callback up();
     callback go(string);
     callback new-tab(); callback close-tab(int); callback switch-tab(int);
-    callback scrolled(int); callback activate(int); callback select(int);
+    callback scrolled(int); callback activate(int); callback select(int, bool, bool);
     callback sort(int); callback resize-column(int, length); callback resize-done(); callback go-place(int);
     callback key(string, bool, bool, bool); // text, ctrl, alt, shift
     callback capacity-changed(int);
@@ -72,7 +78,7 @@ export component AppWindow inherits Window {
     callback toggle-column(int); callback move-column(int, int);
     callback palette-query(string); callback palette-run(int);
     public function open-palette() { palette-open = true; pal.open(); }
-    public function close-overlays() { palette-open = false; picker-open = false; cmd-open = false; keys-open = false; ql-open = false; keys.focus(); }
+    public function close-overlays() { palette-open = false; picker-open = false; cmd-open = false; keys-open = false; ql-open = false; ow-open = false; keys.focus(); }
     changed capacity => { capacity-changed(capacity); }
 
     public function edit-path() { path-input.text = path; path-input.visible = true; path-input.focus(); path-input.select-all(); }
@@ -134,6 +140,10 @@ export component AppWindow inherits Window {
                 MenuItem { title: "New folder"; activated => { menu-pick("mkdir"); } }
                 MenuItem { title: "New tab"; activated => { menu-pick("tab"); } }
                 MenuItem { title: "Measure sizes"; activated => { menu-pick("measure"); } }
+                MenuItem { title: "Open with…"; enabled: menu-sel; activated => { menu-pick("open-with"); } }
+                MenuItem { title: "Cut"; enabled: menu-sel; activated => { menu-pick("cut"); } }
+                MenuItem { title: "Copy"; enabled: menu-sel; activated => { menu-pick("copy-files"); } }
+                MenuItem { title: "Paste"; enabled: can-paste; activated => { menu-pick("paste"); } }
                 MenuItem { title: "Move to Trash"; enabled: menu-sel; activated => { menu-pick("trash"); } }
                 Menu { title: "Sort by";
                   MenuItem { title: (menu-sort == "name" ? "• " : "") + "Name"; activated => { menu-pick("sort-name"); } }
@@ -146,13 +156,13 @@ export component AppWindow inherits Window {
               list := FileList {
                 visible: mode == 0;
                 columns: columns; rows: rows; total: total; first: first;
-                scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n) => { select(n); keys.focus(); } context(x, y) => { cm.show({x: x, y: y}); }
+                scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n, c, s) => { select(n, c, s); keys.focus(); } context(x, y) => { cm.show({x: x, y: y}); }
                 sort(n) => { sort(n); } resize-column(i, w) => { resize-column(i, w); } resize-done => { resize-done(); }
               }
               grid := IconGrid {
                 visible: mode == 1 || mode == 2; compact: mode == 2;
                 rows: rows; total: total; first: first;
-                scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n) => { select(n); keys.focus(); }
+                scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n, c, s) => { select(n, c, s); keys.focus(); }
                 context(x, y) => { cm.show({x: x, y: y}); }
               }
               miller := MillerView {
@@ -166,6 +176,7 @@ export component AppWindow inherits Window {
                 action(a) => { panel-action(a); keys.focus(); } tile(i) => { panel-tile(i); keys.focus(); } undo(id) => { panel-undo(id); keys.focus(); }
               }
             }
+            if op-busy: OpStrip { text: op-text; frac: op-frac; cancel => { op-cancel(); keys.focus(); } }
             // Status
             Rectangle {
                 height: 24px; background: Theme.bg-dark;
@@ -195,6 +206,15 @@ export component AppWindow inherits Window {
         edited(s) => { cmd-edited(s); } run(s) => { cmd-run(s); } cancel => { close-overlays(); }
     }
     if keys-open: KeysSheet { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; close => { close-overlays(); } }
+    if conflict-open: ConflictDialog {
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        title: conflict-title; lines: conflict-lines; dir: conflict-dir;
+        answer(c, all) => { conflict-open = false; conflict-answer(c, all); keys.focus(); }
+    }
+    if ow-open: OpenWith {
+        x: (parent.width - self.width) / 2; y: 90px; title: ow-title; items: ow-items;
+        run(i) => { ow-open = false; ow-run(i); keys.focus(); } close => { close-overlays(); }
+    }
     if ql-open: QuickLook {
         x: (parent.width - self.width) / 2; y: 90px; title: ql-title; sub: ql-sub; lines: ql-lines; picture: ql-picture; has-picture: ql-has-picture; close => { close-overlays(); }
     }

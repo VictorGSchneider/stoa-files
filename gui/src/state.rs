@@ -161,7 +161,7 @@ impl TabState {
         self.put_cursor(i);
     }
 
-    fn put_cursor(&mut self, i: usize) {
+    pub fn put_cursor(&mut self, i: usize) {
         self.selected = Some(i);
         self.selected_path = self.rows.entry(i).map(|e| e.path.clone());
     }
@@ -185,12 +185,16 @@ impl TabState {
     /// Shift-click: everything from the anchor to `i`.
     pub fn extend_to(&mut self, i: usize) {
         let (a, b) = (self.anchor.min(i), self.anchor.max(i));
-        self.marked = (a..=b).filter_map(|k| self.rows.entry(k).map(|e| e.path.clone())).collect();
+        self.marked = (a..=b)
+            .filter_map(|k| self.rows.entry(k).map(|e| e.path.clone()))
+            .collect();
         self.put_cursor(i);
     }
 
     pub fn mark_all(&mut self) {
-        self.marked = (0..self.rows.len()).filter_map(|k| self.rows.entry(k).map(|e| e.path.clone())).collect();
+        self.marked = (0..self.rows.len())
+            .filter_map(|k| self.rows.entry(k).map(|e| e.path.clone()))
+            .collect();
     }
 
     pub fn clear_marks(&mut self) {
@@ -198,16 +202,25 @@ impl TabState {
     }
 
     pub fn is_marked(&self, i: usize) -> bool {
-        self.rows.entry(i).is_some_and(|e| self.marked.contains(&e.path))
+        self.rows
+            .entry(i)
+            .is_some_and(|e| self.marked.contains(&e.path))
     }
 
     /// What an operation acts on: the marked rows in screen order, else the cursor.
     pub fn targets(&self) -> Vec<PathBuf> {
         if self.marked.is_empty() {
-            return self.selected_entry().map(|e| e.path.clone()).into_iter().collect();
+            return self
+                .selected_entry()
+                .map(|e| e.path.clone())
+                .into_iter()
+                .collect();
         }
-        let mut v: Vec<(usize, PathBuf)> =
-            self.marked.iter().filter_map(|p| Some((self.rows.index_of(p)?, p.clone()))).collect();
+        let mut v: Vec<(usize, PathBuf)> = self
+            .marked
+            .iter()
+            .filter_map(|p| Some((self.rows.index_of(p)?, p.clone())))
+            .collect();
         v.sort();
         v.into_iter().map(|x| x.1).collect()
     }

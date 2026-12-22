@@ -11,6 +11,7 @@ name = "stoa_files"
 files-core = { path = "../core" }
 files-app = { path = "../app" }
 slint = "1.19"
+files-ops = { path = "../ops" }
 files-sift = { version = "0.1.0", path = "../sift" }
 libc = "0.2.192"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
