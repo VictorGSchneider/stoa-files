@@ -284,7 +284,7 @@ fn open(
             }
         }
         if let Some(ino) = watcher {
-            watch(ino, tab, generation, path, live, out);
+            watch(ino, tab, generation, path, live, out, &db);
         }
     });
 }
@@ -321,13 +321,31 @@ fn count_items(
     let Ok(cache) = files_core::sizes::SizeCache::open(db) else {
         return;
     };
+    dirs.retain(|d| here.is_some() && dev(&d.path) == here);
+    // What is known shows at once, however old; measuring then corrects it.
+    let known: Vec<Entry> = dirs
+        .iter_mut()
+        .filter_map(|d| {
+            d.deep = cache.get(&d.path).map(|k| k.0);
+            d.deep.map(|_| d.clone())
+        })
+        .collect();
+    if !known.is_empty() {
+        let _ = out.send(Event::Changed {
+            tab,
+            generation,
+            upsert: known,
+            removed: vec![],
+        });
+    }
+    let now = files_core::history::now();
     for d in &mut dirs {
-        if here.is_none() || dev(&d.path) != here {
-            continue;
-        }
-        let Ok(n) = files_core::sizes::measure(&d.path, &cache, &|| !current()) else {
+        let Ok(n) = files_core::sizes::measure(&d.path, &cache, &|| !current(), now) else {
             return;
         };
+        if d.deep == Some(n) {
+            continue;
+        }
         d.deep = Some(n);
         let _ = out.send(Event::Changed {
             tab,
@@ -392,8 +410,10 @@ fn watch(
     path: PathBuf,
     live: Arc<AtomicU64>,
     out: Sender<Event>,
+    db: &std::path::Path,
 ) {
     let mut buf = [0u8; 8192];
+    let mut sizes: Option<files_core::sizes::SizeCache> = None;
     loop {
         let mut names: HashMap<PathBuf, bool> = HashMap::new(); // path -> still exists?
         let mut gone = false;
@@ -455,6 +475,15 @@ fn watch(
                 return;
             }
             continue;
+        }
+        // Something here changed: this folder and those above lose their size.
+        if !names.is_empty() {
+            if sizes.is_none() {
+                sizes = files_core::sizes::SizeCache::open(db).ok();
+            }
+            if let Some(c) = &sizes {
+                c.forget_up(&path);
+            }
         }
         let (mut upsert, mut removed) = (vec![], vec![]);
         for (p, _) in names {

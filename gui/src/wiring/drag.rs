@@ -117,10 +117,10 @@ impl App {
         let same = sources.first().is_some_and(|s| same_disk(s, &dest));
         match crate::state::drop_kind(&sources, &dest, ctrl, shift, same) {
             Some(true) => {
-                self.ops.push(Job::Move { sources, dest });
+                self.push_job(Job::Move { sources, dest });
             }
             Some(false) => {
-                self.ops.push(Job::Copy { sources, dest });
+                self.push_job(Job::Copy { sources, dest });
             }
             None => {}
         }

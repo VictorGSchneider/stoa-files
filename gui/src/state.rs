@@ -874,3 +874,20 @@ pub fn complete_dirs(typed: &str) -> Vec<PathBuf> {
     });
     out
 }
+
+/// The paths a file job changes, so the folder sizes above them are dropped.
+pub fn touched(job: &files_ops::Job) -> Vec<PathBuf> {
+    use files_ops::Job;
+    match job {
+        Job::Copy { dest, .. } => vec![dest.clone()],
+        Job::Move { sources, dest } => sources.iter().cloned().chain([dest.clone()]).collect(),
+        Job::Trash(paths) => paths.clone(),
+        Job::Undo(u) => u
+            .made
+            .iter()
+            .cloned()
+            .chain(u.moved.iter().flat_map(|(a, b)| [a.clone(), b.clone()]))
+            .chain(u.trashed.iter().map(|(a, _)| a.clone()))
+            .collect(),
+    }
+}

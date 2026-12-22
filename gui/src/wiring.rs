@@ -67,6 +67,10 @@ struct App {
     hist: Option<files_core::history::History>,
     /// Where each folder was left.
     spots: Option<files_core::spots::Spots>,
+    /// Folder sizes, to drop the ones the app's own changes make wrong.
+    sizes: Option<files_core::sizes::SizeCache>,
+    /// Paths queued jobs change, dropped from the sizes when a job ends.
+    touched: Vec<PathBuf>,
 }
 
 mod drag;
@@ -175,6 +179,8 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         flat_side: files_core::config::Config::load().flat_sidebar,
         hist: files_core::history::History::open(&state_dir().join("views.db")).ok(),
         spots: files_core::spots::Spots::open(&state_dir().join("views.db")).ok(),
+        sizes: files_core::sizes::SizeCache::open(&state_dir().join("views.db")).ok(),
+        touched: vec![],
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -1121,6 +1127,7 @@ impl App {
             }
             "mkdir" => {
                 let p = crate::state::new_folder_name(&self.shown_folder());
+                self.forget_sizes(std::slice::from_ref(&p));
                 self.status = match std::fs::create_dir(&p) {
                     Ok(()) => format!(
                         "Made {}",
@@ -1172,6 +1179,8 @@ impl App {
     fn command(&mut self, line: &str) {
         use crate::command::{self as c, Cmd, Undo};
         let Some(ui) = self.ui.upgrade() else { return };
+        // Commands make, touch or rename things in the folder shown.
+        self.forget_sizes(&[self.shown_folder()]);
         let sel = {
             let t = self.tab();
             let col = if t.view.mode == ViewMode::Columns {

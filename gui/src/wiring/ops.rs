@@ -47,13 +47,13 @@ impl App {
                     match got {
                         Some(c) if c.cut => {
                             a.clip = None;
-                            a.ops.push(Job::Move {
+                            a.push_job(Job::Move {
                                 sources: c.paths,
                                 dest,
                             });
                         }
                         Some(c) => {
-                            a.ops.push(Job::Copy {
+                            a.push_job(Job::Copy {
                                 sources: c.paths,
                                 dest,
                             });
@@ -69,7 +69,7 @@ impl App {
     pub(super) fn trash_selection(&mut self) {
         let paths = self.targets();
         if !paths.is_empty() {
-            self.ops.push(Job::Trash(paths));
+            self.push_job(Job::Trash(paths));
         }
     }
 
@@ -77,15 +77,23 @@ impl App {
     pub(super) fn undo_last(&mut self) -> Result<String, String> {
         match self.undo.pop().ok_or("nothing to undo")? {
             Undo::Op(u) => {
-                self.ops.push(Job::Undo(u));
+                self.push_job(Job::Undo(u));
                 Ok(String::new())
             }
-            u => crate::command::undo(&u)
-                .map(|_| "Undone".into())
-                .map_err(|e| {
-                    self.undo.push(u);
-                    e.to_string()
-                }),
+            u => {
+                let paths = match &u {
+                    Undo::Renamed { from, to } => vec![from.clone(), to.clone()],
+                    Undo::Created(p) => vec![p.clone()],
+                    Undo::Op(_) => vec![],
+                };
+                self.forget_sizes(&paths);
+                crate::command::undo(&u)
+                    .map(|_| "Undone".into())
+                    .map_err(|e| {
+                        self.undo.push(u);
+                        e.to_string()
+                    })
+            }
         }
     }
 }
@@ -171,6 +179,9 @@ impl App {
                 ui.set_conflict_open(true);
             }
             OpEvent::Done { report: r, .. } => {
+                // Sizes measured while the job ran are dropped once more.
+                let paths = std::mem::take(&mut self.touched);
+                self.forget_sizes(&paths);
                 let (_, verb, n) = self.job.take().unwrap_or((0, "", 0));
                 ui.set_op_busy(false);
                 ui.set_conflict_open(false);
@@ -283,6 +294,23 @@ pub(super) fn show_settings(ui: &crate::AppWindow, cfg: &files_core::config::Con
 }
 
 impl App {
+    /// Queues a file job; the folder sizes above what it changes are dropped
+    /// now and again when it ends.
+    pub(super) fn push_job(&mut self, job: Job) -> u64 {
+        let paths = crate::state::touched(&job);
+        self.forget_sizes(&paths);
+        self.touched.extend(paths);
+        self.ops.push(job)
+    }
+
+    pub(super) fn forget_sizes(&self, paths: &[PathBuf]) {
+        if let Some(c) = &self.sizes {
+            for p in paths {
+                c.forget_up(p);
+            }
+        }
+    }
+
     /// Ctrl+H: dotfiles on or off everywhere, saved as a setting.
     pub(super) fn toggle_hidden(&mut self) {
         let on = self.tab().view.show_hidden;

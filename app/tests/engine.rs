@@ -347,3 +347,22 @@ fn folders_get_their_total_size_after_the_count() {
     assert!(sub.deep.unwrap() >= 8000, "{:?}", sub.deep);
     assert_eq!(sub.items, Some(2), "the count stays");
 }
+
+#[test]
+fn a_change_in_the_open_folder_drops_the_sizes_above_it() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("d");
+    std::fs::create_dir(&d).unwrap();
+    let cache = files_core::sizes::SizeCache::open(&t.path().join("v.db")).unwrap();
+    cache.put(&d, 7, 0, files_core::history::now());
+    cache.put(t.path(), 7, 0, files_core::history::now());
+    let (e, rx) = start(t.path());
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: d.clone(),
+    });
+    until(&rx, |e| matches!(e, Event::DirDone { .. }));
+    std::fs::write(d.join("new"), b"x").unwrap();
+    until(&rx, |e| matches!(e, Event::Changed { .. }));
+    assert!(cache.get(&d).is_none() && cache.get(t.path()).is_none());
+}
