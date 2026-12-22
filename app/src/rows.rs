@@ -163,7 +163,21 @@ impl Rows {
             }
         }
         let had_dead = self.dead_count;
-        let new: Vec<u32> = upsert.into_iter().map(|e| self.push(e)).collect();
+        let new: Vec<u32> = upsert
+            .into_iter()
+            .map(|mut e| {
+                // The watcher sends no counts: keep the ones already measured.
+                if let Some(old) = self
+                    .by_path
+                    .get(&e.path)
+                    .map(|&i| &self.entries[i as usize])
+                {
+                    e.items = e.items.or(old.items);
+                    e.deep = e.deep.or(old.deep);
+                }
+                self.push(e)
+            })
+            .collect();
         if touched || self.dead_count != had_dead {
             self.order.retain(|&i| !self.dead[i as usize]);
         }

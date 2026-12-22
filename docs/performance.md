@@ -4,12 +4,12 @@ Measured 2026-12-21 (file operations, menu bar and tooltips) on the development 
 
 | Folder | First list | Whole folder | RSS | CPU ticks in 5 s idle |
 |---|---|---|---|---|
-| 1,000 items | 173 ms | 182 ms | 22.3 MB | 0 |
-| 100,000 items | 56 ms | 201 ms | 56.2 MB | 0 |
+| 1,000 items | 177 ms | 182 ms | 28.1 MB | 0 |
+| 100,000 items | 60 ms | 207 ms | 60.7 MB | 0 |
 
 In a 100,000-item folder (release, `app/tests/rows.rs`): switching the sort to Type < 100 ms, 200 column-width changes < 100 ms, 100 single-file changes < 200 ms.
 
-Release binary: 20 MB (`scripts/size-check.sh`; 19 MB before the file operations branch, 17 MB before Miller/inspector).
+Release binary: 20 MB (`scripts/size-check.sh`; unchanged by the tree, menus and drag and drop; 19 MB before the file operations branch, 17 MB before Miller/inspector).
 
 Targets (design): first list < 300 ms; RSS < 60 MB (1k) and < 200 MB (100k); binary < 25 MB; no CPU while idle.
 

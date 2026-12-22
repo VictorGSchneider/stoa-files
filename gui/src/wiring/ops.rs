@@ -47,13 +47,13 @@ impl App {
                     match got {
                         Some(c) if c.cut => {
                             a.clip = None;
-                            a.ops.push(Job::Move {
+                            a.push_job(Job::Move {
                                 sources: c.paths,
                                 dest,
                             });
                         }
                         Some(c) => {
-                            a.ops.push(Job::Copy {
+                            a.push_job(Job::Copy {
                                 sources: c.paths,
                                 dest,
                             });
@@ -69,7 +69,7 @@ impl App {
     pub(super) fn trash_selection(&mut self) {
         let paths = self.targets();
         if !paths.is_empty() {
-            self.ops.push(Job::Trash(paths));
+            self.push_job(Job::Trash(paths));
         }
     }
 
@@ -77,15 +77,23 @@ impl App {
     pub(super) fn undo_last(&mut self) -> Result<String, String> {
         match self.undo.pop().ok_or("nothing to undo")? {
             Undo::Op(u) => {
-                self.ops.push(Job::Undo(u));
+                self.push_job(Job::Undo(u));
                 Ok(String::new())
             }
-            u => crate::command::undo(&u)
-                .map(|_| "Undone".into())
-                .map_err(|e| {
-                    self.undo.push(u);
-                    e.to_string()
-                }),
+            u => {
+                let paths = match &u {
+                    Undo::Renamed { from, to } => vec![from.clone(), to.clone()],
+                    Undo::Created(p) => vec![p.clone()],
+                    Undo::Op(_) => vec![],
+                };
+                self.forget_sizes(&paths);
+                crate::command::undo(&u)
+                    .map(|_| "Undone".into())
+                    .map_err(|e| {
+                        self.undo.push(u);
+                        e.to_string()
+                    })
+            }
         }
     }
 }
@@ -171,6 +179,9 @@ impl App {
                 ui.set_conflict_open(true);
             }
             OpEvent::Done { report: r, .. } => {
+                // Sizes measured while the job ran are dropped once more.
+                let paths = std::mem::take(&mut self.touched);
+                self.forget_sizes(&paths);
                 let (_, verb, n) = self.job.take().unwrap_or((0, "", 0));
                 ui.set_op_busy(false);
                 ui.set_conflict_open(false);
@@ -276,16 +287,50 @@ pub(super) fn show_settings(ui: &crate::AppWindow, cfg: &files_core::config::Con
     ui.global::<crate::Theme>().set_phosphor(cfg.phosphor);
     ui.set_set_phosphor(cfg.phosphor);
     ui.set_set_hidden(cfg.default_view.show_hidden);
+    ui.set_set_tree(!cfg.flat_sidebar);
+    ui.set_set_si(cfg.si_units);
+    files_core::units::set_si(cfg.si_units);
     ui.set_set_terminal(cfg.terminal.clone().unwrap_or_default().into());
 }
 
 impl App {
+    /// Queues a file job; the folder sizes above what it changes are dropped
+    /// now and again when it ends.
+    pub(super) fn push_job(&mut self, job: Job) -> u64 {
+        let paths = crate::state::touched(&job);
+        self.forget_sizes(&paths);
+        self.touched.extend(paths);
+        self.ops.push(job)
+    }
+
+    pub(super) fn forget_sizes(&self, paths: &[PathBuf]) {
+        if let Some(c) = &self.sizes {
+            for p in paths {
+                c.forget_up(p);
+            }
+        }
+    }
+
+    /// Ctrl+H: dotfiles on or off everywhere, saved as a setting.
+    pub(super) fn toggle_hidden(&mut self) {
+        let on = self.tab().view.show_hidden;
+        self.setting("hidden", if on { "false" } else { "true" });
+    }
+
     /// One setting changed: saved to config.toml at once, and applied.
     pub(super) fn setting(&mut self, key: &str, value: &str) {
         let mut cfg = files_core::config::Config::load();
         match key {
             "phosphor" => cfg.phosphor = value == "true",
             "hidden" => cfg.default_view.show_hidden = value == "true",
+            "si" => {
+                cfg.si_units = value == "true";
+                files_core::units::set_si(cfg.si_units);
+            }
+            "tree" => {
+                cfg.flat_sidebar = value != "true";
+                self.flat_side = cfg.flat_sidebar;
+            }
             "terminal" => cfg.terminal = Some(value.trim().to_string()).filter(|t| !t.is_empty()),
             _ => return,
         }
@@ -295,6 +340,27 @@ impl App {
         };
         if let Some(ui) = self.ui.upgrade() {
             show_settings(&ui, &cfg);
+        }
+        if key == "hidden" {
+            let on = cfg.default_view.show_hidden;
+            if self.status == "Settings saved" {
+                self.status = if on {
+                    "Dotfiles shown"
+                } else {
+                    "Dotfiles hidden"
+                }
+                .into();
+            }
+            let (cap, per) = (self.capacity, self.per_row);
+            for (_, t) in &mut self.tabs {
+                for k in 0..=t.children.len() {
+                    let c = t.col_mut(k);
+                    let mut v = c.view.clone();
+                    v.show_hidden = on;
+                    c.set_view(v);
+                    c.clamp_first(cap, per);
+                }
+            }
         }
         self.engine.send(files_app::engine::Command::SetConfig(cfg));
         self.refresh();

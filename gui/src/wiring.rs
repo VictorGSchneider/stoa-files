@@ -2,7 +2,7 @@
 //! thread; the tabs live in a thread-local there, so nothing needs locking.
 use crate::state::TabState;
 use crate::state::{all_columns, fuzzy, middle, move_column, short_size, tag, toggle_column};
-use crate::{AppWindow, ColumnChoice, ColumnHeader, MCol, MRow, PlaceItem, Row, TabInfo};
+use crate::{AppWindow, ColumnChoice, ColumnHeader, Drag, MCol, MRow, PlaceItem, Row, TabInfo};
 use files_app::engine::{Command, Engine, Event, TabId};
 use files_core::columns::ColumnId;
 use files_core::config::{Config, state_dir};
@@ -52,8 +52,28 @@ struct App {
     job: Option<(files_ops::JobId, &'static str, usize)>,
     /// Open with: the apps on offer and the file.
     ow: (Vec<files_core::apps::App>, PathBuf),
+    /// The folder a sidebar or path bar menu acts on.
+    target: PathBuf,
+    /// Drag and drop inside the window: what is dragged, and where it would land.
+    dragged: Vec<PathBuf>,
+    drop_row: Option<usize>,
+    drop_other: Option<(String, usize)>,
+    /// Opens a path bar folder when a drag rests on it.
+    spring: slint::Timer,
+    /// The sidebar tree: open folders, the lines on screen, and whether it is off.
+    side: crate::state::SideTree,
+    flat_side: bool,
+    /// Folders visited, for the palette and the path bar.
+    hist: Option<files_core::history::History>,
+    /// Where each folder was left.
+    spots: Option<files_core::spots::Spots>,
+    /// Folder sizes, to drop the ones the app's own changes make wrong.
+    sizes: Option<files_core::sizes::SizeCache>,
+    /// Paths queued jobs change, dropped from the sizes when a job ends.
+    touched: Vec<PathBuf>,
 }
 
+mod drag;
 mod ops;
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
@@ -150,6 +170,17 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         clip: None,
         job: None,
         ow: (vec![], PathBuf::new()),
+        target: PathBuf::new(),
+        dragged: vec![],
+        drop_row: None,
+        drop_other: None,
+        spring: slint::Timer::default(),
+        side: Default::default(),
+        flat_side: files_core::config::Config::load().flat_sidebar,
+        hist: files_core::history::History::open(&state_dir().join("views.db")).ok(),
+        spots: files_core::spots::Spots::open(&state_dir().join("views.db")).ok(),
+        sizes: files_core::sizes::SizeCache::open(&state_dir().join("views.db")).ok(),
+        touched: vec![],
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -266,6 +297,109 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     ui.on_setting(|k, v| {
         with(|a| a.setting(&k, &v));
     });
+    ui.on_go_crumb(|i| {
+        with(|a| {
+            let t = a.tab();
+            let shown = if t.view.mode == ViewMode::Columns {
+                t.deepest()
+            } else {
+                &t.cur
+            }
+            .to_path_buf();
+            if let Some((_, p)) = crate::state::crumbs(&shown).into_iter().nth(i as usize) {
+                a.go(p);
+            }
+        });
+    });
+    ui.on_drop_column(|i, x| {
+        with(|a| {
+            let v = crate::state::drop_column(&a.tab().view, i as usize, x);
+            a.set_view(v)
+        });
+    });
+    ui.on_toggle(|i| {
+        with(|a| a.toggle_tree(i as usize));
+    });
+    ui.on_target_place(|i| {
+        with(|a| {
+            if let Some(r) = a.side_rows().get(i as usize).cloned() {
+                a.target = r.path;
+                let bm = r
+                    .place
+                    .is_some_and(|k| a.places[k].kind == PlaceKind::Bookmark);
+                if let Some(ui) = a.ui.upgrade() {
+                    ui.set_target_bookmark(bm);
+                }
+            }
+        });
+    });
+    ui.on_target_crumb(|i| {
+        with(|a| {
+            let t = a.tab();
+            let shown = if t.view.mode == ViewMode::Columns {
+                t.deepest()
+            } else {
+                &t.cur
+            }
+            .to_path_buf();
+            if let Some((_, p)) = crate::state::crumbs(&shown).into_iter().nth(i as usize) {
+                a.target = p;
+            }
+            if let Some(ui) = a.ui.upgrade() {
+                ui.set_target_bookmark(false);
+            }
+        });
+    });
+    ui.on_drag_start(|i| {
+        with(|a| a.drag_start(i as usize));
+    });
+    ui.on_drag_drop(|c, s| {
+        with(|a| a.drag_drop(c, s));
+    });
+    ui.global::<Drag>().on_enter(|k, i| {
+        with(|a| a.drag_enter(k.to_string(), i as usize));
+    });
+    ui.global::<Drag>().on_leave(|k, i| {
+        with(|a| a.drag_leave(k.to_string(), i as usize));
+    });
+    ui.on_side_go(|i| {
+        with(|a| {
+            if let Some(p) = a.side_rows().get(i as usize).map(|r| r.path.clone()) {
+                a.go(p);
+            }
+        });
+    });
+    ui.on_side_toggle(|i| {
+        with(|a| a.side_toggle(i as usize));
+    });
+    ui.on_path_typed(|text| {
+        with(|a| {
+            let text = text.to_string();
+            let mut out: Vec<PathBuf> = match &a.hist {
+                Some(h) => h.top(
+                    &text,
+                    if text.is_empty() { 6 } else { 4 },
+                    files_core::history::now(),
+                ),
+                None => vec![],
+            };
+            for p in crate::state::complete_dirs(&text) {
+                if out.len() >= 8 {
+                    break;
+                }
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+            if let Some(ui) = a.ui.upgrade() {
+                let v: Vec<SharedString> = out
+                    .iter()
+                    .map(|p| p.to_string_lossy().as_ref().into())
+                    .collect();
+                ui.set_path_suggest(ModelRc::new(VecModel::from(v)));
+            }
+        });
+    });
     ui.on_op_cancel(|| {
         with(|a| a.op_cancel());
     });
@@ -379,6 +513,7 @@ impl App {
         let id = self.next_id;
         self.next_id += 1;
         self.tabs.push((id, TabState::new(path.clone())));
+        self.visit(&path);
         self.current = self.tabs.len() - 1;
         self.engine.send(Command::OpenDir { tab: id, path });
         self.refresh();
@@ -388,11 +523,34 @@ impl App {
         if self.tabs.len() == 1 || i >= self.tabs.len() {
             return;
         }
+        self.save_spot(i);
         let (id, mut t) = self.tabs.remove(i);
         for c in t.reset_columns().into_iter().chain([id]) {
             self.engine.send(Command::CloseTab { tab: c });
         }
         self.current = self.current.min(self.tabs.len() - 1);
+        self.refresh();
+    }
+
+    /// A folder's arrow in the list: expand it in place, or collapse it.
+    fn toggle_tree(&mut self, i: usize) {
+        let Some((e, _)) = self.tab().at(i) else {
+            return;
+        };
+        if !e.is_dir() {
+            return;
+        }
+        let path = e.path.clone();
+        if self.tab().is_expanded(&path) {
+            for id in self.tab_mut().collapse(&path) {
+                self.engine.send(Command::CloseTab { tab: id });
+            }
+        } else {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.tab_mut().expand(id, path.clone());
+            self.engine.send(Command::OpenDir { tab: id, path });
+        }
         self.refresh();
     }
 
@@ -404,9 +562,11 @@ impl App {
     }
 
     fn go(&mut self, path: PathBuf) {
+        self.save_spot(self.current);
         self.close_columns();
         let id = self.id();
         self.tab_mut().navigate(path.clone());
+        self.visit(&path);
         self.engine.send(Command::OpenDir { tab: id, path });
     }
 
@@ -421,10 +581,12 @@ impl App {
     }
 
     fn history(&mut self, back: bool) {
+        self.save_spot(self.current);
         self.close_columns();
         let id = self.id();
         let t = self.tab_mut();
         if let Some(p) = if back { t.go_back() } else { t.go_forward() } {
+            self.visit(&p);
             self.engine.send(Command::OpenDir { tab: id, path: p });
         }
     }
@@ -436,7 +598,7 @@ impl App {
     }
 
     fn activate(&mut self, i: usize) {
-        let Some(e) = self.tab().rows.entry(i) else {
+        let Some(e) = self.tab().at(i).map(|x| x.0) else {
             return;
         };
         let (path, dir) = (e.path.clone(), e.is_dir());
@@ -477,10 +639,50 @@ impl App {
         self.refresh();
     }
 
+    fn save_spot(&self, i: usize) {
+        if let (Some(s), Some((_, t))) = (&self.spots, self.tabs.get(i))
+            && t.error.is_none()
+        {
+            s.save(&t.cur, &t.spot());
+        }
+    }
+
+    /// A folder finished listing: put it back the way it was left.
+    fn restore_spot(&mut self, i: usize) {
+        let Some(spot) = self.spots.as_ref().and_then(|s| s.get(&self.tabs[i].1.cur)) else {
+            return;
+        };
+        let (cap, per) = (self.capacity, self.per_row);
+        let t = &mut self.tabs[i].1;
+        if t.selected.is_none()
+            && let Some(p) = spot.selected
+        {
+            t.select_path(p);
+        }
+        t.first = spot.first;
+        t.clamp_first(cap, per);
+        let cur = t.cur.clone();
+        for p in spot.open {
+            if p.starts_with(&cur) && p.is_dir() && !self.tabs[i].1.is_expanded(&p) {
+                let id = self.next_id;
+                self.next_id += 1;
+                self.tabs[i].1.expand(id, p.clone());
+                self.engine.send(Command::OpenDir { tab: id, path: p });
+            }
+        }
+    }
+
+    fn visit(&self, p: &std::path::Path) {
+        if let Some(h) = &self.hist {
+            h.visit(p, files_core::history::now());
+        }
+    }
+
     fn open_column(&mut self, path: PathBuf) {
         let id = self.next_id;
         self.next_id += 1;
         self.tab_mut().open_child(id, path.clone());
+        self.visit(&path);
         self.engine.send(Command::OpenDir { tab: id, path });
         self.refresh();
     }
@@ -574,7 +776,9 @@ impl App {
     }
 
     fn set_view(&mut self, v: files_core::view::ViewConfig) {
+        let (cap, per) = (self.capacity, self.per_row);
         self.tab_mut().set_view(v.clone());
+        self.tab_mut().clamp_first(cap, per);
         let path = self.tab().cur.clone();
         self.engine.send(Command::SetView { path, view: v });
         self.refresh();
@@ -594,7 +798,7 @@ impl App {
         let cap = self.capacity;
         let per = self.per_row.max(1);
         let t = self.tab_mut();
-        let max_first = t.rows.len().saturating_sub(cap).div_ceil(per) * per;
+        let max_first = t.len().saturating_sub(cap).div_ceil(per) * per;
         t.first = (first.min(max_first) / per) * per;
         self.refresh();
     }
@@ -603,6 +807,13 @@ impl App {
         let mut all: Vec<(String, Action)> = vec![];
         for p in &self.places {
             all.push((format!("Go to {}", p.name), Action::Go(p.path.clone())));
+        }
+        if let Some(h) = &self.hist {
+            for p in h.top("", 30, files_core::history::now()) {
+                if !self.places.iter().any(|x| x.path == p) {
+                    all.push((format!("Go to {}", p.to_string_lossy()), Action::Go(p)));
+                }
+            }
         }
         for (i, (_, t)) in self.tabs.iter().enumerate() {
             all.push((format!("Tab: {}", t.cur.to_string_lossy()), Action::Tab(i)));
@@ -656,9 +867,7 @@ impl App {
                 self.refresh();
             }
             Action::Hidden => {
-                let mut v = self.tab().view.clone();
-                v.show_hidden = !v.show_hidden;
-                self.set_view(v);
+                self.toggle_hidden();
             }
             Action::Mode(m) => {
                 let mut v = self.tab().view.clone();
@@ -694,10 +903,10 @@ impl App {
     fn select_move(&mut self, delta: isize) {
         let cap = self.capacity;
         let t = self.tab_mut();
-        if t.rows.is_empty() {
+        if t.is_empty() {
             return;
         }
-        let last = t.rows.len() - 1;
+        let last = t.len() - 1;
         let cur = t.selected.map_or(0, |s| s as isize + delta);
         let s = cur.clamp(0, last as isize) as usize;
         t.select(s);
@@ -713,7 +922,7 @@ impl App {
         self.refresh();
     }
 
-    fn key(&mut self, text: &str, ctrl: bool, alt: bool, _shift: bool) {
+    fn key(&mut self, text: &str, ctrl: bool, alt: bool, shift: bool) {
         let is = |k: Key| text == SharedString::from(k).as_str();
         let page = self.capacity as isize;
         let plain = !ctrl && !alt;
@@ -732,6 +941,20 @@ impl App {
                     _ if ui.get_ql_open() => ui.set_ql_open(false),
                     _ => self.quick_look(),
                 }
+            }
+            return;
+        }
+        if ctrl && shift && !alt && text.eq_ignore_ascii_case("n") {
+            let name = crate::state::new_folder_name(&self.shown_folder());
+            let name = name
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            if let Some(ui) = self.ui.upgrade() {
+                later(&ui, move |ui| {
+                    ui.invoke_open_cmd(format!("mkdir {name}").into(), 6)
+                });
             }
             return;
         }
@@ -802,6 +1025,37 @@ impl App {
             self.select_move(-(self.per_row as isize));
         } else if is(Key::DownArrow) || (plain && text == "j") {
             self.select_move(self.per_row as isize);
+        } else if is(Key::RightArrow) && self.per_row == 1 && self.tab().view.mode == ViewMode::List
+        {
+            if let Some(i) = self.tab().selected
+                && self
+                    .tab()
+                    .at(i)
+                    .is_some_and(|(e, _)| e.is_dir() && !self.tab().is_expanded(&e.path))
+            {
+                self.toggle_tree(i);
+            }
+        } else if is(Key::LeftArrow) && self.per_row == 1 && self.tab().view.mode == ViewMode::List
+        {
+            let Some(i) = self.tab().selected else { return };
+            let Some((e, _)) = self.tab().at(i) else {
+                return;
+            };
+            let p = e.path.clone();
+            let target = if self.tab().is_expanded(&p) {
+                Some(p)
+            } else {
+                p.parent()
+                    .filter(|q| self.tab().is_expanded(q))
+                    .map(PathBuf::from)
+            };
+            if let Some(dir) = target {
+                for id in self.tab_mut().collapse(&dir) {
+                    self.engine.send(Command::CloseTab { tab: id });
+                }
+                self.tab_mut().select_path(dir);
+                self.refresh();
+            }
         } else if (is(Key::LeftArrow) || (plain && text == "h")) && self.per_row > 1 {
             self.select_move(-1);
         } else if (is(Key::RightArrow) || (plain && text == "l")) && self.per_row > 1 {
@@ -828,9 +1082,7 @@ impl App {
                 later(&ui, |ui| ui.invoke_edit_path());
             }
         } else if ctrl && text.eq_ignore_ascii_case("h") {
-            let mut v = self.tab().view.clone();
-            v.show_hidden = !v.show_hidden;
-            self.set_view(v);
+            self.toggle_hidden();
         } else if ctrl && text == "'" {
             self.engine.send(Command::OpenTerminal {
                 dir: self.tab().cur.clone(),
@@ -852,8 +1104,30 @@ impl App {
         use files_core::columns::ColumnId;
         match action {
             "open" | "term" | "copy" => self.panel_action(action),
+            "t-open" => self.go(self.target.clone()),
+            "t-tab" => self.new_tab(self.target.clone()),
+            "t-term" => self.engine.send(Command::OpenTerminal {
+                dir: self.target.clone(),
+            }),
+            "t-copy" => {
+                let mut c = std::process::Command::new("wl-copy");
+                c.arg(&self.target);
+                self.status = if files_app::launch::spawn(c).is_ok() {
+                    "Path copied".into()
+                } else {
+                    "wl-copy is not installed".into()
+                };
+            }
+            "t-unbookmark" => {
+                self.status = match files_core::places::unbookmark(&self.target) {
+                    Ok(()) => "Removed from bookmarks".into(),
+                    Err(e) => format!("Could not change the bookmarks: {e}"),
+                };
+                self.places = places();
+            }
             "mkdir" => {
                 let p = crate::state::new_folder_name(&self.shown_folder());
+                self.forget_sizes(std::slice::from_ref(&p));
                 self.status = match std::fs::create_dir(&p) {
                     Ok(()) => format!(
                         "Made {}",
@@ -884,9 +1158,7 @@ impl App {
             "rename" => self.key(&SharedString::from(Key::F2), false, false, false),
             "home" => self.go(PathBuf::from(std::env::var_os("HOME").unwrap_or_default())),
             "hidden" => {
-                let mut v = self.tab().view.clone();
-                v.show_hidden = !v.show_hidden;
-                self.set_view(v);
+                self.toggle_hidden();
             }
             s if s.starts_with("sort-") => {
                 let col = match s {
@@ -907,6 +1179,8 @@ impl App {
     fn command(&mut self, line: &str) {
         use crate::command::{self as c, Cmd, Undo};
         let Some(ui) = self.ui.upgrade() else { return };
+        // Commands make, touch or rename things in the folder shown.
+        self.forget_sizes(&[self.shown_folder()]);
         let sel = {
             let t = self.tab();
             let col = if t.view.mode == ViewMode::Columns {
@@ -1242,7 +1516,14 @@ impl App {
             | Event::Relisted { tab, .. } => *tab,
             _ => return,
         };
-        let cur = self.current;
+        let (cur, cap, per) = (self.current, self.capacity, self.per_row);
+        let done_top = match &ev {
+            Event::DirDone { tab, generation } => self
+                .tabs
+                .iter()
+                .position(|(id, t)| id == tab && *generation == t.generation),
+            _ => None,
+        };
         let found = self.tabs.iter_mut().enumerate().find_map(|(i, (id, t))| {
             let target = if *id == tab {
                 Some(t)
@@ -1253,9 +1534,17 @@ impl App {
         });
         if let Some((i, target)) = found
             && target.apply(ev)
-            && i == cur
+            && {
+                target.clamp_first(cap, per);
+                i == cur
+            }
         {
+            if let Some(k) = done_top {
+                self.restore_spot(k);
+            }
             self.refresh();
+        } else if let Some(k) = done_top {
+            self.restore_spot(k);
         }
     }
 
@@ -1279,6 +1568,11 @@ impl App {
         let columns_view = t.view.mode == ViewMode::Columns;
         let shown = if columns_view { t.deepest() } else { &t.cur };
         ui.set_path(shown.to_string_lossy().as_ref().into());
+        let labels: Vec<SharedString> = crate::state::crumbs(shown)
+            .into_iter()
+            .map(|c| c.0.into())
+            .collect();
+        sync(ui.get_crumbs(), |m| ui.set_crumbs(m), labels);
         if columns_view {
             sync(
                 ui.get_mcols(),
@@ -1328,11 +1622,10 @@ impl App {
             .collect();
         sync(ui.get_columns(), |m| ui.set_columns(m), cols);
         let rows: Vec<Row> = t
-            .rows
             .window(t.first, self.capacity)
             .into_iter()
             .enumerate()
-            .map(|(k, cells)| {
+            .map(|(k, (cells, depth, e))| {
                 let i = t.first + k;
                 Row {
                     cells: ModelRc::new(VecModel::from(
@@ -1341,13 +1634,30 @@ impl App {
                             .map(SharedString::from)
                             .collect::<Vec<_>>(),
                     )),
-                    is_dir: t.rows.entry(i).is_some_and(|e| e.is_dir()),
+                    is_dir: e.is_dir(),
                     selected: t.selected == Some(i) || t.is_marked(i),
+                    depth: depth as i32,
+                    expanded: e.is_dir() && t.is_expanded(&e.path),
                 }
             })
             .collect();
+        let mut rows = rows;
+        // A drag that opened another folder keeps its row alive until the drop.
+        if !self.dragged.is_empty() {
+            let had = slint::Model::row_count(&ui.get_rows());
+            rows.resize_with(rows.len().max(had), Row::default);
+        }
         sync(ui.get_rows(), |m| ui.set_rows(m), rows);
-        ui.set_total(t.rows.len() as i32);
+        ui.set_total(t.len() as i32);
+        let vis: Vec<_> = t.view.columns.iter().filter(|c| c.visible).collect();
+        let name_col = vis.iter().position(|c| c.id == ColumnId::Name);
+        let name_x: u32 = vis
+            .iter()
+            .take(name_col.unwrap_or(0))
+            .map(|c| c.width)
+            .sum();
+        ui.set_name_col(name_col.map_or(-1, |k| k as i32));
+        ui.set_name_x(8.0 + name_x as f32);
         ui.set_first(t.first as i32);
         let status = match &t.error {
             Some(e) => e.clone(),
@@ -1376,9 +1686,40 @@ impl App {
                 path: p.path.to_string_lossy().as_ref().into(),
                 icon: icon(p.kind).into(),
                 current: p.path == t.cur,
+                depth: 0,
+                expandable: false,
+                expanded: false,
             })
             .collect();
         sync(ui.get_places(), |m| ui.set_places(m), places);
+        let side: Vec<PlaceItem> = self
+            .side_rows()
+            .iter()
+            .map(|r| {
+                let place = r.place.map(|k| &self.places[k]);
+                PlaceItem {
+                    name: place
+                        .map_or_else(
+                            || {
+                                r.path
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .into_owned()
+                            },
+                            |p| p.name.clone(),
+                        )
+                        .into(),
+                    path: r.path.to_string_lossy().as_ref().into(),
+                    icon: place.map_or("", |p| icon(p.kind)).into(),
+                    current: r.path == t.cur,
+                    depth: r.depth as i32,
+                    expandable: !self.flat_side && place.is_none_or(|p| p.kind != PlaceKind::Trash),
+                    expanded: self.side.is_open(&r.path),
+                }
+            })
+            .collect();
+        sync(ui.get_side_items(), |m| ui.set_side_items(m), side);
         let choices: Vec<ColumnChoice> = all_columns(&t.view)
             .iter()
             .map(|c| ColumnChoice {

@@ -237,9 +237,11 @@ fn open(
     let out = out.clone();
     std::thread::spawn(move || {
         let current = || live.load(Ordering::SeqCst) == generation;
-        let view = ViewStore::open(&db)
+        let mut view = ViewStore::open(&db)
             .map(|s| s.resolve(&path, &cfg))
             .unwrap_or_else(|_| cfg.default_view.clone());
+        // Dotfiles are one setting for every folder (Ctrl+H), not per folder.
+        view.show_hidden = cfg.default_view.show_hidden;
         if !current() {
             return;
         }
@@ -250,7 +252,9 @@ fn open(
             view,
         });
         let watcher = start_watch(&path, generation, &live, &stop);
+        let mut dirs = vec![];
         let result = read_dir(&path, BATCH, |entries| {
+            dirs.extend(entries.iter().filter(|e| e.is_dir()).cloned());
             current()
                 && out
                     .send(Event::Batch {
@@ -266,6 +270,9 @@ fn open(
         match result {
             Ok(()) => {
                 let _ = out.send(Event::DirDone { tab, generation });
+                if !remote_fs(&path) {
+                    count_items(dirs, tab, generation, &current, &out, &db);
+                }
             }
             Err(e) => {
                 let _ = out.send(Event::DirError {
@@ -277,9 +284,96 @@ fn open(
             }
         }
         if let Some(ino) = watcher {
-            watch(ino, tab, generation, path, live, out);
+            watch(ino, tab, generation, path, live, out, &db);
         }
     });
+}
+
+/// Fills each folder's entry count and sends them as changes, 200 at a time.
+fn count_items(
+    mut dirs: Vec<Entry>,
+    tab: TabId,
+    generation: u64,
+    current: &dyn Fn() -> bool,
+    out: &Sender<Event>,
+    db: &std::path::Path,
+) {
+    for chunk in dirs.chunks_mut(200) {
+        if !current() {
+            return;
+        }
+        for d in chunk.iter_mut() {
+            d.items = std::fs::read_dir(&d.path).ok().map(|rd| rd.count() as u32);
+        }
+        let upsert = chunk.to_vec();
+        let _ = out.send(Event::Changed {
+            tab,
+            generation,
+            upsert,
+            removed: vec![],
+        });
+    }
+    // Then each folder's total size, one at a time, as `du` would; never
+    // into another mount (/proc, a disk mounted here).
+    use std::os::unix::fs::MetadataExt;
+    let dev = |p: &std::path::Path| std::fs::symlink_metadata(p).map(|m| m.dev()).ok();
+    let here = dirs.first().and_then(|d| d.path.parent().and_then(dev));
+    let Ok(cache) = files_core::sizes::SizeCache::open(db) else {
+        return;
+    };
+    dirs.retain(|d| here.is_some() && dev(&d.path) == here);
+    // What is known shows at once, however old; measuring then corrects it.
+    let known: Vec<Entry> = dirs
+        .iter_mut()
+        .filter_map(|d| {
+            d.deep = cache.get(&d.path).map(|k| k.0);
+            d.deep.map(|_| d.clone())
+        })
+        .collect();
+    if !known.is_empty() {
+        let _ = out.send(Event::Changed {
+            tab,
+            generation,
+            upsert: known,
+            removed: vec![],
+        });
+    }
+    let now = files_core::history::now();
+    for d in &mut dirs {
+        let Ok(n) = files_core::sizes::measure(&d.path, &cache, &|| !current(), now) else {
+            return;
+        };
+        if d.deep == Some(n) {
+            continue;
+        }
+        d.deep = Some(n);
+        let _ = out.send(Event::Changed {
+            tab,
+            generation,
+            upsert: vec![d.clone()],
+            removed: vec![],
+        });
+    }
+}
+
+/// Network and FUSE file systems (rclone, sshfs, nfs, smb): listing each
+/// folder there can mean a download, so nothing is counted.
+fn remote_fs(path: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return true;
+    };
+    // SAFETY: statfs fills `st` from a valid C string.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+        return true;
+    }
+    const FUSE: i64 = 0x6573_5546;
+    const NFS: i64 = 0x6969;
+    const SMB: i64 = 0x517B;
+    const CIFS: i64 = 0xFF53_4D42;
+    const SMB2: i64 = 0xFE53_4D42;
+    matches!(st.f_type as i64, FUSE | NFS | SMB | CIFS | SMB2)
 }
 
 /// Registered before listing, so nothing that changes meanwhile is missed.
@@ -316,8 +410,10 @@ fn watch(
     path: PathBuf,
     live: Arc<AtomicU64>,
     out: Sender<Event>,
+    db: &std::path::Path,
 ) {
     let mut buf = [0u8; 8192];
+    let mut sizes: Option<files_core::sizes::SizeCache> = None;
     loop {
         let mut names: HashMap<PathBuf, bool> = HashMap::new(); // path -> still exists?
         let mut gone = false;
@@ -379,6 +475,15 @@ fn watch(
                 return;
             }
             continue;
+        }
+        // Something here changed: this folder and those above lose their size.
+        if !names.is_empty() {
+            if sizes.is_none() {
+                sizes = files_core::sizes::SizeCache::open(db).ok();
+            }
+            if let Some(c) = &sizes {
+                c.forget_up(&path);
+            }
         }
         let (mut upsert, mut removed) = (vec![], vec![]);
         for (p, _) in names {

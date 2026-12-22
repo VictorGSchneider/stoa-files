@@ -164,3 +164,32 @@ fn type_switch_matches_full_sort() {
     direct.extend(all);
     assert_eq!(names(&switched), names(&direct));
 }
+
+#[test]
+fn hiding_dotfiles_again_keeps_the_rest() {
+    let mut r = Rows::new(&ViewConfig::default());
+    r.extend(vec![ent(".x"), ent("a"), ent("b")]);
+    let on = ViewConfig {
+        show_hidden: true,
+        ..ViewConfig::default()
+    };
+    r.set_view(&on);
+    r.set_view(&ViewConfig::default());
+    assert_eq!(names(&r), ["a", "b"]);
+}
+
+#[test]
+fn a_change_without_counts_keeps_the_known_ones() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::create_dir(t.path().join("d")).unwrap();
+    let mut e = files_core::entry::Entry::from_path(&t.path().join("d"));
+    let mut rows = files_app::rows::Rows::new(&files_core::view::ViewConfig::default());
+    e.items = Some(4);
+    e.deep = Some(900);
+    rows.apply(vec![e.clone()], &[]);
+    e.items = None;
+    e.deep = None;
+    rows.apply(vec![e], &[]);
+    let got = rows.entry(0).unwrap();
+    assert_eq!((got.items, got.deep), (Some(4), Some(900)));
+}

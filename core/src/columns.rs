@@ -28,13 +28,14 @@ pub struct SortSpec {
 }
 
 pub fn human_size(n: u64) -> String {
-    if n < 1024 {
+    let (k, names) = crate::units::scale();
+    if (n as f64) < k {
         return format!("{n} B");
     }
     let mut v = n as f64;
-    for unit in ["KiB", "MiB", "GiB", "TiB", "PiB"] {
-        v /= 1024.0;
-        if v < 1024.0 {
+    for unit in names {
+        v /= k;
+        if v < k {
             return format!("{v:.1} {unit}");
         }
     }
@@ -59,7 +60,8 @@ pub fn date(secs: i64) -> String {
     )
 }
 
-fn perms(mode: u32) -> String {
+/// Permissions as `ls -l` writes them, like `rwxr-xr--`.
+pub fn perms(mode: u32) -> String {
     let bits = [
         (0o400, 'r'),
         (0o200, 'w'),
@@ -92,7 +94,13 @@ pub fn cell(col: ColumnId, e: &Entry) -> String {
         ColumnId::Name => e.display_name(),
         ColumnId::Size => {
             if e.is_dir() {
-                String::new()
+                match (e.deep, e.items) {
+                    (Some(b), Some(n)) => format!("{} ({n})", human_size(b)),
+                    (Some(b), None) => human_size(b),
+                    (None, Some(1)) => "1 item".into(),
+                    (None, Some(n)) => format!("{n} items"),
+                    (None, None) => String::new(),
+                }
             } else {
                 human_size(e.size)
             }
@@ -100,7 +108,7 @@ pub fn cell(col: ColumnId, e: &Entry) -> String {
         ColumnId::Modified => date(e.mtime),
         ColumnId::Created => e.btime.map(date).unwrap_or_default(),
         ColumnId::Accessed => date(e.atime),
-        ColumnId::Permissions => perms(e.mode),
+        ColumnId::Permissions => human_perms(e.mode, e.is_dir()),
         ColumnId::Owner => crate::users::user_name(e.uid),
         ColumnId::Group => crate::users::group_name(e.gid),
         ColumnId::Mime => match e.kind {
@@ -109,7 +117,9 @@ pub fn cell(col: ColumnId, e: &Entry) -> String {
             _ => crate::mime::mime_of(&e.name).into(),
         },
         ColumnId::Extension => extension(e),
-        ColumnId::DeepSize | ColumnId::Items => "—".into(),
+        ColumnId::Items => e.items.map_or_else(|| "—".into(), |n| n.to_string()),
+        ColumnId::DeepSize if e.is_dir() => e.deep.map_or_else(|| "—".into(), human_size),
+        ColumnId::DeepSize => human_size(e.size),
     }
 }
 
@@ -195,12 +205,16 @@ fn by(col: ColumnId, a: &Entry, b: &Entry) -> Ordering {
     let name = || natural_cmp(&a.name.to_string_lossy(), &b.name.to_string_lossy());
     let o = match col {
         ColumnId::Name => Ordering::Equal,
+        ColumnId::Size | ColumnId::DeepSize if a.is_dir() && b.is_dir() => {
+            (a.deep, a.items).cmp(&(b.deep, b.items))
+        }
         ColumnId::Size => a.size.cmp(&b.size),
         ColumnId::Modified => a.mtime.cmp(&b.mtime),
         ColumnId::Created => a.btime.cmp(&b.btime),
         ColumnId::Accessed => a.atime.cmp(&b.atime),
         ColumnId::Permissions => (a.mode & 0o7777).cmp(&(b.mode & 0o7777)),
-        ColumnId::DeepSize | ColumnId::Items => Ordering::Equal,
+        ColumnId::Items => a.items.cmp(&b.items),
+        ColumnId::DeepSize => a.deep.unwrap_or(a.size).cmp(&b.deep.unwrap_or(b.size)),
         other => cell(other, a).cmp(&cell(other, b)),
     };
     o.then_with(name)
@@ -220,4 +234,31 @@ pub fn compare(spec: &SortSpec, a: &Entry, b: &Entry) -> Ordering {
 
 pub fn sort(entries: &mut [Entry], spec: &SortSpec) {
     entries.sort_by(|a, b| compare(spec, a, b));
+}
+
+/// Permissions as words: "Owner: read & write · others: read". On folders
+/// the x bit is "open" (enter and list), on files "run".
+pub fn human_perms(mode: u32, dir: bool) -> String {
+    let words = |bits: u32| -> &'static str {
+        match (bits & 4 != 0, bits & 2 != 0, bits & 1 != 0) {
+            (true, true, true) => "full",
+            (true, true, false) => "read & write",
+            (true, false, true) if dir => "read & open",
+            (true, false, true) => "read & run",
+            (true, false, false) => "read",
+            (false, true, true) => "write & run",
+            (false, true, false) => "write",
+            (false, false, true) if dir => "open",
+            (false, false, true) => "run",
+            (false, false, false) => "no access",
+        }
+    };
+    let (o, g, t) = (words(mode >> 6 & 7), words(mode >> 3 & 7), words(mode & 7));
+    if o == g && g == t {
+        format!("Everyone: {o}")
+    } else if g == t {
+        format!("Owner: {o} · others: {t}")
+    } else {
+        format!("Owner: {o} · group: {g} · others: {t}")
+    }
 }

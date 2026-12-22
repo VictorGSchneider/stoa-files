@@ -7,9 +7,10 @@ import { CommandLine, KeysSheet, QuickLook } from "extras.slint";
 import { Sidebar, PlaceItem } from "sidebar.slint";
 import { Settings } from "settings.slint";
 import { Tip, TipBalloon, TipArea } from "tip.slint";
+import { Drag, DragLabel } from "drag.slint";
 import { OpStrip, ConflictDialog, OpenWith } from "ops.slint";
 import { ColumnPicker, ColumnChoice, Palette } from "overlays.slint";
-export { Theme, ColumnHeader, Row, PlaceItem, ColumnChoice, Tip }
+export { Theme, ColumnHeader, Row, PlaceItem, ColumnChoice, Tip, Drag }
 
 export struct TabInfo { title: string }
 
@@ -55,7 +56,15 @@ export component AppWindow inherits Window {
     callback conflict-answer(int, bool);
     in-out property <bool> ow-open; in property <string> ow-title; in property <[string]> ow-items; callback ow-run(int);
     in property <bool> can-paste;
-    in-out property <bool> settings-open; in property <bool> set-phosphor; in property <bool> set-hidden; in property <string> set-terminal;
+    in property <[string]> crumbs; callback go-crumb(int);
+    callback drop-column(int, length);
+    callback drag-start(int); callback drag-drop(bool, bool);
+    in property <int> name-col; in property <length> name-x: 8px;
+    callback side-toggle(int); callback side-go(int); in property <[PlaceItem]> side-items;
+    callback target-place(int); callback target-crumb(int); in property <bool> target-bookmark;
+    function target-menu(p: Point) { tm.show({x: p.x - probe.absolute-position.x, y: p.y - probe.absolute-position.y}); }
+    function header-menu(p: Point) { hm.show({x: p.x - probe.absolute-position.x, y: p.y - probe.absolute-position.y}); }
+    in-out property <bool> settings-open; in property <bool> set-phosphor; in property <bool> set-hidden; in property <bool> set-tree; in property <bool> set-si; in property <string> set-terminal;
     callback setting(string, string);
     out property <length> m-col-width: miller.col-width;
     in property <int> total;
@@ -73,7 +82,7 @@ export component AppWindow inherits Window {
     callback back(); callback forward(); callback up();
     callback go(string);
     callback new-tab(); callback close-tab(int); callback switch-tab(int);
-    callback scrolled(int); callback activate(int); callback select(int, bool, bool);
+    callback scrolled(int); callback activate(int); callback select(int, bool, bool); callback toggle(int);
     callback sort(int); callback resize-column(int, length); callback resize-done(); callback go-place(int);
     callback key(string, bool, bool, bool); // text, ctrl, alt, shift
     callback capacity-changed(int);
@@ -86,13 +95,16 @@ export component AppWindow inherits Window {
     public function close-overlays() { palette-open = false; picker-open = false; cmd-open = false; keys-open = false; ql-open = false; ow-open = false; settings-open = false; keys.focus(); }
     changed capacity => { capacity-changed(capacity); }
 
-    public function edit-path() { path-input.text = path; path-input.visible = true; path-input.focus(); path-input.select-all(); }
+    public function edit-path() { path-input.text = path; path-input.visible = true; path-input.focus(); path-input.select-all(); path-pick = -1; path-typed(""); }
+    /// Folders offered under the path bar while typing; `path-pick` is the one chosen with the arrows.
+    in property <[string]> path-suggest; property <int> path-pick: -1;
+    callback path-typed(string);
 
     function bar(s: string) { keys.focus(); menu(s); }
     MenuBar {
         Menu { title: "File";
             MenuItem { title: "New tab    Ctrl+T"; activated => { bar("tab"); } }
-            MenuItem { title: "New folder"; activated => { bar("mkdir"); } }
+            MenuItem { title: "New folder    Ctrl+Shift+N"; activated => { bar("mkdir"); } }
             MenuItem { title: "Open terminal here    Ctrl+'"; activated => { bar("term"); } }
             MenuItem { title: "Close tab    Ctrl+W"; activated => { bar("close-tab"); } }
         }
@@ -113,6 +125,8 @@ export component AppWindow inherits Window {
             MenuItem { title: "Show/Hide dotfiles    Ctrl+H"; activated => { bar("hidden"); } }
             MenuItem { title: "Choose columns…"; activated => { picker-open = true; } }
             MenuItem { title: "Side panel    i"; activated => { panel-toggle(); keys.focus(); } }
+            MenuItem { title: (set-tree ? "✓  " : "     ") + "Folder tree in sidebar"; activated => { setting("tree", set-tree ? "false" : "true"); } }
+            MenuItem { title: (set-si ? "✓  " : "     ") + "Sizes in MB (1000)"; activated => { setting("si", set-si ? "false" : "true"); } }
         }
         Menu { title: "Go";
             MenuItem { title: "Back    Alt+Left"; activated => { back(); keys.focus(); } }
@@ -176,14 +190,47 @@ export component AppWindow inherits Window {
                 }
                 Rectangle {
                     background: Theme.bg-dark; border-radius: 4px; border-width: 1px; border-color: Theme.border;
-                    Text { x: 8px; width: parent.width - 16px; text: path; visible: !path-input.visible;
-                           font-family: Theme.mono-font; color: Theme.fg; vertical-alignment: center; overflow: elide; }
-                    TipArea { tip: "Type a path (Ctrl+L)"; clicked => { edit-path(); } }
+                    clip: true;
+                    TipArea { tip: "Click to type or copy the path (Ctrl+L)"; clicked => { edit-path(); } }
+                    crumb-row := HorizontalLayout {
+                        visible: !path-input.visible;
+                        x: min(3px, parent.width - self.preferred-width - 3px); width: self.preferred-width;
+                        padding-top: 3px; padding-bottom: 3px; spacing: 2px;
+                        for c[i] in crumbs: Rectangle {
+                            width: ct.preferred-width + 16px; border-radius: 3px;
+                            background: drop-here ? Theme.accent.with-alpha(0.45) : (ca.has-hover ? Theme.bg-light : (i == crumbs.length - 1 ? Theme.accent.with-alpha(0.22) : transparent));
+                            property <bool> drop-here: Drag.over(self.absolute-position, self.width, self.height);
+                            changed drop-here => { if (self.drop-here) { Drag.enter("crumb", i); } else { Drag.leave("crumb", i); } }
+                            ct := Text { text: c; color: i == crumbs.length - 1 ? Theme.accent : Theme.fg; vertical-alignment: center; }
+                            ca := TipArea {
+                                tip: "Go to " + c; clicked => { go-crumb(i); keys.focus(); }
+                                pointer-event(e) => {
+                                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                                        target-crumb(i); target-menu({x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y});
+                                    }
+                                }
+                            }
+                        }
+                    }
                     path-input := TextInput {
                         x: 8px; width: parent.width - 16px; visible: false;
                         font-family: Theme.mono-font; color: Theme.fg; vertical-alignment: center;
-                        accepted => { self.visible = false; go(self.text); keys.focus(); }
-                        key-pressed(e) => { if (e.text == Key.Escape) { self.visible = false; keys.focus(); return accept; } reject }
+                        accepted => {
+                            self.visible = false;
+                            go(path-pick >= 0 && path-pick < path-suggest.length ? path-suggest[path-pick] : self.text);
+                            keys.focus();
+                        }
+                        edited => { path-pick = -1; path-typed(self.text); }
+                        key-pressed(e) => {
+                            if (e.text == Key.Escape) { self.visible = false; keys.focus(); return accept; }
+                            if (e.text == Key.Tab && path-suggest.length > 0) {
+                                self.text = path-suggest[max(path-pick, 0)] + "/"; self.set-selection-offsets(999999, 999999);
+                                path-pick = -1; path-typed(self.text); return accept;
+                            }
+                            if (e.text == Key.DownArrow && path-suggest.length > 0) { path-pick = Math.min(path-pick + 1, path-suggest.length - 1); return accept; }
+                            if (e.text == Key.UpArrow) { path-pick = Math.max(path-pick - 1, -1); return accept; }
+                            reject
+                        }
                     }
                 }
                 Button { label: "▤"; tip: "Choose and order the columns"; clicked => { picker-open = !picker-open; } }
@@ -191,7 +238,7 @@ export component AppWindow inherits Window {
             }
             HorizontalLayout {
               vertical-stretch: 1;
-              Sidebar { places: places; go(i) => { go-place(i); keys.focus(); } }
+              Sidebar { places: side-items; go(i) => { side-go(i); keys.focus(); } context(i, p) => { target-place(i); target-menu(p); } toggle(i) => { side-toggle(i); } }
               cm := ContextMenuArea {
               enabled: false;
               Menu {
@@ -216,9 +263,9 @@ export component AppWindow inherits Window {
               }
               list := FileList {
                 visible: mode == 0;
-                columns: columns; rows: rows; total: total; first: first;
-                scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n, c, s) => { select(n, c, s); keys.focus(); } context(x, y) => { cm.show({x: x, y: y}); }
-                sort(n) => { sort(n); } resize-column(i, w) => { resize-column(i, w); } resize-done => { resize-done(); }
+                columns: columns; rows: rows; total: total; first: first; name-col: name-col; name-x: name-x;
+                scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n, c, s) => { select(n, c, s); keys.focus(); } toggle(n) => { toggle(n); keys.focus(); } context(x, y) => { cm.show({x: x, y: y}); }
+                sort(n) => { sort(n); } drop-column(i, x) => { drop-column(i, x); } drag-start(i) => { drag-start(i); } drag-drop(c, s) => { drag-drop(c, s); } header-context(p) => { header-menu(p); } resize-column(i, w) => { resize-column(i, w); } resize-done => { resize-done(); }
               }
               grid := IconGrid {
                 visible: mode == 1 || mode == 2; compact: mode == 2;
@@ -274,7 +321,7 @@ export component AppWindow inherits Window {
     }
     if settings-open: Settings {
         x: parent.width - self.width - 12px; y: 100px;
-        phosphor: set-phosphor; hidden: set-hidden; terminal: set-terminal;
+        phosphor: set-phosphor; hidden: set-hidden; tree: set-tree; si: set-si; terminal: set-terminal;
         set(k, v) => { setting(k, v); } close => { close-overlays(); }
     }
     if ow-open: OpenWith {
@@ -284,5 +331,34 @@ export component AppWindow inherits Window {
     if ql-open: QuickLook {
         x: (parent.width - self.width) / 2; y: 90px; title: ql-title; sub: ql-sub; lines: ql-lines; picture: ql-picture; has-picture: ql-has-picture; close => { close-overlays(); }
     }
-    TipBalloon { max-x: root.width; max-y: root.height; }
+    probe := Rectangle { x: 0; y: 0; width: 0; height: 0; }
+    if path-input.visible && path-suggest.length > 0: Rectangle {
+        x: 176px; y: 66px; width: min(560px, root.width - 230px); height: path-suggest.length * 24px + 8px;
+        background: Theme.bg-light; border-radius: 4px; border-width: 1px; border-color: Theme.accent;
+        for s[k] in path-suggest: Rectangle {
+            x: 4px; y: 4px + k * 24px; width: parent.width - 8px; height: 24px; border-radius: 3px;
+            background: k == path-pick ? Theme.accent.with-alpha(0.3) : (st.has-hover ? Theme.bg : transparent);
+            Text { x: 8px; width: parent.width - 16px; text: s; font-family: Theme.mono-font; color: Theme.fg; vertical-alignment: center; overflow: elide; }
+            st := TipArea { tip: "Go to " + s; clicked => { path-input.visible = false; go(s); keys.focus(); } }
+        }
+    }
+    tm := ContextMenuArea {
+        x: 0; y: 0; width: 0; height: 0; enabled: false;
+        Menu {
+            MenuItem { title: "Open"; activated => { bar("t-open"); } }
+            MenuItem { title: "Open in new tab"; activated => { bar("t-tab"); } }
+            MenuItem { title: "Open terminal here"; activated => { bar("t-term"); } }
+            MenuItem { title: "Copy path"; activated => { bar("t-copy"); } }
+            MenuItem { title: "Remove from bookmarks"; enabled: target-bookmark; activated => { bar("t-unbookmark"); } }
+        }
+    }
+    hm := ContextMenuArea {
+        x: 0; y: 0; width: 0; height: 0; enabled: false;
+        Menu {
+            for c[i] in column-choices: MenuItem { title: (c.visible ? "✓  " : "     ") + c.title; activated => { toggle-column(i); keys.focus(); } }
+            MenuItem { title: "Choose and order…"; activated => { picker-open = true; } }
+        }
+    }
+    TipBalloon { max-x: root.width; max-y: root.height; origin: probe.absolute-position; }
+    DragLabel { origin: probe.absolute-position; }
 }

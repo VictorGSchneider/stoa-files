@@ -70,3 +70,17 @@ fn a_new_folder_clears_the_marks() {
     });
     assert!(t.targets().is_empty());
 }
+
+#[test]
+fn scroll_stays_inside_a_list_that_shrank() {
+    let names: Vec<String> = (0..50).map(|i| format!("f{i:02}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut t = tab(&refs);
+    t.first = 40;
+    t.clamp_first(20, 1);
+    assert_eq!(t.first, 30, "the last page stays full");
+    let mut small = tab(&["a", "b"]);
+    small.first = 40;
+    small.clamp_first(20, 4);
+    assert_eq!(small.first, 0);
+}

@@ -270,3 +270,99 @@ fn view_set_during_navigation_stays_with_its_folder() {
     assert_eq!(view_of(&b), files_core::view::ViewMode::List);
     assert_eq!(view_of(&a), files_core::view::ViewMode::Compact);
 }
+
+#[test]
+fn folders_get_their_item_count_after_the_listing() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("d");
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    for n in ["a", "b", ".c"] {
+        std::fs::write(d.join("sub").join(n), b"").unwrap();
+    }
+    let (e, rx) = start(t.path());
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: d.clone(),
+    });
+    let ev = until(
+        &rx,
+        |e| matches!(e, Event::Changed { upsert, .. } if upsert.iter().any(|x| x.items.is_some())),
+    );
+    let Some(Event::Changed { upsert, .. }) = ev.last() else {
+        unreachable!()
+    };
+    let sub = upsert.iter().find(|x| x.display_name() == "sub").unwrap();
+    assert_eq!(sub.items, Some(3));
+}
+
+#[test]
+fn dotfiles_follow_the_global_setting_not_the_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("d");
+    std::fs::create_dir(&d).unwrap();
+    let (e, rx) = start(t.path());
+    let v = files_core::view::ViewConfig {
+        show_hidden: true,
+        ..Default::default()
+    };
+    e.send(Command::SetView {
+        path: d.clone(),
+        view: v,
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: d.clone(),
+    });
+    let ev = until(&rx, |e| matches!(e, Event::DirStarted { .. }));
+    let Some(Event::DirStarted { view, .. }) = ev.last() else {
+        unreachable!()
+    };
+    assert!(
+        !view.show_hidden,
+        "the folder's own choice should not count"
+    );
+}
+
+#[test]
+fn folders_get_their_total_size_after_the_count() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("d");
+    std::fs::create_dir_all(d.join("sub/deeper")).unwrap();
+    std::fs::write(d.join("sub/a"), vec![0u8; 3000]).unwrap();
+    std::fs::write(d.join("sub/deeper/b"), vec![0u8; 5000]).unwrap();
+    let (e, rx) = start(t.path());
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: d.clone(),
+    });
+    let ev = until(
+        &rx,
+        |e| matches!(e, Event::Changed { upsert, .. } if upsert.iter().any(|x| x.deep.is_some())),
+    );
+    let Some(Event::Changed { upsert, .. }) = ev.last() else {
+        unreachable!()
+    };
+    let sub = upsert.iter().find(|x| x.display_name() == "sub").unwrap();
+    assert!(sub.deep.unwrap() >= 8000, "{:?}", sub.deep);
+    assert_eq!(sub.items, Some(2), "the count stays");
+}
+
+#[test]
+fn a_change_in_the_open_folder_drops_the_sizes_above_it() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("d");
+    std::fs::create_dir(&d).unwrap();
+    let cache = files_core::sizes::SizeCache::open(&t.path().join("v.db")).unwrap();
+    cache.put(&d, 7, 0, files_core::history::now());
+    cache.put(t.path(), 7, 0, files_core::history::now());
+    let (e, rx) = start(t.path());
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: d.clone(),
+    });
+    until(&rx, |e| matches!(e, Event::DirDone { .. }));
+    std::fs::write(d.join("new"), b"x").unwrap();
+    until(&rx, |e| matches!(e, Event::Changed { .. }));
+    assert!(cache.get(&d).is_none() && cache.get(t.path()).is_none());
+}

@@ -56,7 +56,7 @@ fn size_cell() {
 fn perm_cell() {
     assert_eq!(
         cell(ColumnId::Permissions, &ent("f", Kind::File, 0, 0o100754)),
-        "rwxr-xr--"
+        "Owner: full · group: read & run · others: read"
     );
 }
 
@@ -94,4 +94,61 @@ fn owner_names() {
     assert_eq!(user_name(0), "root");
     assert_eq!(group_name(0), "root");
     assert_eq!(user_name(4_000_000_000), "4000000000");
+}
+
+#[test]
+fn folders_show_their_item_count() {
+    use files_core::columns::{ColumnId, cell};
+    let t = tempfile::tempdir().unwrap();
+    let mut e = files_core::entry::Entry::from_path(t.path());
+    assert_eq!(cell(ColumnId::Size, &e), "");
+    e.items = Some(1);
+    assert_eq!(cell(ColumnId::Size, &e), "1 item");
+    e.items = Some(12);
+    assert_eq!(cell(ColumnId::Size, &e), "12 items");
+    assert_eq!(cell(ColumnId::Items, &e), "12");
+}
+
+#[test]
+fn permissions_in_words() {
+    use files_core::columns::human_perms;
+    assert_eq!(
+        human_perms(0o644, false),
+        "Owner: read & write · others: read"
+    );
+    assert_eq!(
+        human_perms(0o755, true),
+        "Owner: full · others: read & open"
+    );
+    assert_eq!(human_perms(0o666, false), "Everyone: read & write");
+    assert_eq!(
+        human_perms(0o640, false),
+        "Owner: read & write · group: read · others: no access"
+    );
+    assert_eq!(human_perms(0o700, false), "Owner: full · others: no access");
+}
+
+#[test]
+fn folders_show_their_total_size_once_measured() {
+    use files_core::columns::{ColumnId, SortSpec, cell, compare};
+    let t = tempfile::tempdir().unwrap();
+    let mut e = files_core::entry::Entry::from_path(t.path());
+    assert_eq!(cell(ColumnId::DeepSize, &e), "—");
+    e.items = Some(12);
+    e.deep = Some(3 * 1024 * 1024);
+    assert_eq!(cell(ColumnId::Size, &e), "3.0 MiB (12)");
+    assert_eq!(cell(ColumnId::DeepSize, &e), "3.0 MiB");
+    let mut small = e.clone();
+    small.deep = Some(10);
+    small.items = Some(500);
+    let spec = SortSpec {
+        col: ColumnId::Size,
+        desc: false,
+        dirs_first: true,
+    };
+    assert_eq!(
+        compare(&spec, &small, &e),
+        std::cmp::Ordering::Less,
+        "bytes count, not items"
+    );
 }

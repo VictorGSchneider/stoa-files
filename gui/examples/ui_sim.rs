@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use stoa_files::AppWindow;
+use stoa_files::{AppWindow, Drag};
 
 type Check = Box<dyn Fn(&AppWindow, &Ctx) -> Result<(), String>>;
 type Act = Box<dyn Fn(&AppWindow, &Ctx)>;
@@ -67,6 +67,14 @@ fn ctrl(ui: &AppWindow, t: &str) {
     key_text(ui, t);
     ui.window()
         .dispatch_event(WindowEvent::KeyReleased { text: c });
+}
+fn ctrl_shift(ui: &AppWindow, t: &str) {
+    let s: SharedString = Key::Shift.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: s.clone() });
+    ctrl(ui, t);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: s });
 }
 fn right(ui: &AppWindow, x: f32, y: f32) {
     let p = at(x, y);
@@ -581,6 +589,27 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             Box::new(|ui, _| expect(!ui.get_panel_open(), "panel open".into())),
         ),
         (
+            "a folder's arrow expands it in place",
+            Box::new(|ui, _| click(ui, 204.0, row_y(0))),
+            Box::new(|ui, _| {
+                let r = ui.get_rows().row_data(0).unwrap();
+                expect(
+                    r.expanded,
+                    format!("not expanded; total {}", ui.get_total()),
+                )
+            }),
+        ),
+        (
+            "the arrow again collapses it",
+            Box::new(|ui, _| click(ui, 204.0, row_y(0))),
+            Box::new(|ui, _| {
+                expect(
+                    !ui.get_rows().row_data(0).unwrap().expanded,
+                    "still expanded".into(),
+                )
+            }),
+        ),
+        (
             "menu: New folder",
             Box::new(|ui, _| {
                 right(ui, LIST_X, row_y(3));
@@ -623,8 +652,13 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             Box::new(|ui, _| ctrl(ui, "h")),
             Box::new(|ui, _| {
                 expect(
-                    !ui.get_menu_hidden(),
-                    format!("Ctrl+H did not reach the window (total {})", ui.get_total()),
+                    !ui.get_menu_hidden() && ui.get_total() == 5 && ui.get_rows().row_count() == 5,
+                    format!(
+                        "Ctrl+H: hidden {} total {} rows {}",
+                        ui.get_menu_hidden(),
+                        ui.get_total(),
+                        ui.get_rows().row_count()
+                    ),
                 )
             }),
         ),
@@ -890,12 +924,274 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             }),
         ),
         (
+            "settings: clicking the phosphor row turns it on",
+            Box::new(|ui, _| {
+                click(ui, 959.0, 89.0);
+                click(ui, 700.0, 200.0);
+            }),
+            Box::new(|ui, _| {
+                shot(ui, "settings");
+                expect(
+                    ui.global::<stoa_files::Theme>().get_phosphor(),
+                    "phosphor still off".into(),
+                )
+            }),
+        ),
+        (
+            "settings: and off again",
+            Box::new(|ui, _| {
+                click(ui, 700.0, 200.0);
+                key(ui, Key::Escape);
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    !ui.global::<stoa_files::Theme>().get_phosphor(),
+                    "phosphor still on".into(),
+                )
+            }),
+        ),
+        (
+            "Ctrl+Shift+N asks for a name, Enter makes the folder",
+            Box::new(|ui, _| {
+                ctrl_shift(ui, "N");
+                key(ui, Key::Return);
+            }),
+            Box::new(|_, c| {
+                let made = std::fs::read_dir(&c.big).is_ok_and(|rd| {
+                    rd.flatten()
+                        .any(|e| e.file_name().to_string_lossy().starts_with("New folder"))
+                });
+                expect(made, "no New folder".into())
+            }),
+        ),
+        (
             "End then Home keys",
             Box::new(|ui, _| {
                 click(ui, LIST_X, row_y(2));
                 key(ui, Key::Home);
             }),
             Box::new(|ui, _| expect(ui.get_first() == 0, format!("first {}", ui.get_first()))),
+        ),
+        (
+            "dragging the Name header past Modified moves the column",
+            Box::new(|ui, _| {
+                moved(ui, at(300.0, 120.0));
+                press(ui, at(300.0, 120.0));
+                for x in (320..=700).step_by(40) {
+                    moved(ui, at(x as f32, 120.0));
+                }
+                release(ui, at(700.0, 120.0));
+            }),
+            Box::new(|ui, _| {
+                let c: Vec<String> = (0..ui.get_columns().row_count())
+                    .map(|i| ui.get_columns().row_data(i).unwrap().title.to_string())
+                    .collect();
+                expect(
+                    c.first().is_some_and(|t| t != "Name") && c.contains(&"Name".to_string()),
+                    format!("{c:?}"),
+                )
+            }),
+        ),
+        (
+            "right click on a header lists the columns",
+            Box::new(|ui, _| {
+                right(ui, 300.0, 120.0);
+                click(ui, 380.0, 268.0);
+            }),
+            Box::new(|ui, _| {
+                let c: Vec<String> = (0..ui.get_columns().row_count())
+                    .map(|i| ui.get_columns().row_data(i).unwrap().title.to_string())
+                    .collect();
+                shot(ui, "moved-name");
+                expect(c.contains(&"Created".to_string()), format!("{c:?}"))
+            }),
+        ),
+        (
+            "dragging a file onto a folder moves it there",
+            Box::new(|ui, _| {
+                key(ui, Key::Escape);
+                moved(ui, at(600.0, row_y(1)));
+                press(ui, at(600.0, row_y(1)));
+                for k in 0..=8 {
+                    moved(ui, at(600.0, row_y(1) - 3.0 * k as f32));
+                }
+                release(ui, at(600.0, row_y(0)));
+            }),
+            Box::new(|_, c| {
+                let there = c.big.join("New folder/f00000").exists();
+                expect(
+                    there && !c.big.join("f00000").exists(),
+                    format!("moved: {there}"),
+                )
+            }),
+        ),
+        (
+            "(the list drops the moved file)",
+            Box::new(|_, _| {}),
+            Box::new(|ui, _| {
+                let names: Vec<String> = (0..3)
+                    .filter_map(|i| ui.get_rows().row_data(i))
+                    .map(|r| {
+                        r.cells
+                            .iter()
+                            .map(|c| c.to_string())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .collect();
+                expect(
+                    !names.iter().any(|n| n.contains("f00000")),
+                    format!("{names:?}"),
+                )
+            }),
+        ),
+        (
+            "a drag resting on a path bar button opens that folder",
+            Box::new(|ui, _| {
+                moved(ui, at(600.0, row_y(1)));
+                press(ui, at(600.0, row_y(1)));
+                for k in 1..=10 {
+                    let f = k as f32 / 10.0;
+                    moved(ui, at(600.0 - 315.0 * f, row_y(1) + (89.0 - row_y(1)) * f));
+                }
+            }),
+            Box::new(|ui, _| expect(ui.global::<Drag>().get_active(), "no drag".into())),
+        ),
+        (
+            "(the drag rests)",
+            Box::new(|ui, _| moved(ui, at(286.0, 89.0))),
+            // No snapshot here: rendering inside this timer swallows the spring timer.
+            Box::new(|_, _| Ok(())),
+        ),
+        (
+            "(the folder opened)",
+            Box::new(|ui, _| moved(ui, at(285.0, 89.0))),
+            Box::new(|ui, c| {
+                let parent = c.big.parent().unwrap().to_string_lossy().into_owned();
+                expect(path(ui) == parent, path(ui))
+            }),
+        ),
+        (
+            "and the drop lands in the folder it opened",
+            Box::new(|ui, _| {
+                for k in 1..=10 {
+                    moved(
+                        ui,
+                        at(
+                            285.0 + 31.5 * k as f32,
+                            89.0 + (row_y(6) - 89.0) * k as f32 / 10.0,
+                        ),
+                    );
+                }
+                release(ui, at(600.0, row_y(6)));
+            }),
+            Box::new(|ui, c| {
+                let there = c.big.parent().unwrap().join("f00001").exists();
+                expect(
+                    there && !ui.global::<Drag>().get_active(),
+                    format!(
+                        "moved: {there}, active {}, rows {}, status {}",
+                        ui.global::<Drag>().get_active(),
+                        ui.get_rows().row_count(),
+                        ui.get_status()
+                    ),
+                )
+            }),
+        ),
+        (
+            "a place's arrow lists its subfolders in the sidebar",
+            Box::new(|ui, _| click(ui, 14.0, 127.0)),
+            Box::new(|ui, _| {
+                let n = ui.get_side_items().row_count();
+                let deep = (0..n)
+                    .filter_map(|i| ui.get_side_items().row_data(i))
+                    .filter(|r| r.depth == 1)
+                    .count();
+                shot(ui, "side-tree");
+                expect(
+                    deep > 0 && ui.get_side_items().row_data(0).unwrap().expanded,
+                    format!("{n} lines, {deep} inside"),
+                )
+            }),
+        ),
+        (
+            "the arrow again hides them",
+            Box::new(|ui, _| click(ui, 14.0, 127.0)),
+            Box::new(|ui, _| {
+                let deep = (0..ui.get_side_items().row_count())
+                    .filter_map(|i| ui.get_side_items().row_data(i))
+                    .filter(|r| r.depth > 0)
+                    .count();
+                expect(deep == 0, format!("{deep} still inside"))
+            }),
+        ),
+        (
+            "right click on a place offers what to do with it",
+            Box::new(|ui, _| {
+                right(ui, 60.0, 127.0);
+                click(ui, 140.0, 179.0);
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_tabs().row_count() == 2,
+                    format!("tabs {}", ui.get_tabs().row_count()),
+                )
+            }),
+        ),
+        (
+            "Tab in the path bar completes a folder",
+            Box::new(|ui, c| {
+                ctrl(ui, "l");
+                type_str(ui, &format!("{}/al", c.home.display()));
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_path_suggest().row_count() > 0,
+                    "no suggestions".into(),
+                )
+            }),
+        ),
+        (
+            "(and Enter goes there)",
+            Box::new(|ui, _| {
+                key(ui, Key::Tab);
+                key(ui, Key::Return);
+            }),
+            Box::new(|ui, c| expect(path(ui) == c.home.join("Alpha").to_string_lossy(), path(ui))),
+        ),
+        (
+            "(up to the home, pick its second row)",
+            Box::new(|ui, _| click(ui, 88.0, 89.0)),
+            Box::new(|ui, c| expect(path(ui) == c.home.to_string_lossy(), path(ui))),
+        ),
+        (
+            "(select it, then go back)",
+            Box::new(|ui, _| {
+                click(ui, 600.0, row_y(1));
+                click(ui, 20.0, 89.0);
+            }),
+            Box::new(|ui, c| expect(path(ui) == c.home.join("Alpha").to_string_lossy(), path(ui))),
+        ),
+        (
+            "coming back to a folder selects what was selected there",
+            Box::new(|ui, _| click(ui, 54.0, 89.0)),
+            Box::new(|ui, c| {
+                let sel: Vec<usize> = (0..ui.get_rows().row_count())
+                    .filter(|&i| ui.get_rows().row_data(i).unwrap().selected)
+                    .collect();
+                expect(
+                    path(ui) == c.home.to_string_lossy() && sel == [1],
+                    format!("{} {sel:?}", path(ui)),
+                )
+            }),
+        ),
+        (
+            "a path bar button goes to that folder",
+            Box::new(|ui, _| {
+                key(ui, Key::Escape);
+                click(ui, 222.0, 89.0);
+            }),
+            Box::new(|ui, _| expect(path(ui) == "/tmp", path(ui))),
         ),
     ]
 }

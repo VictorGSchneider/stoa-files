@@ -49,7 +49,7 @@ impl Default for ViewConfig {
             mode: ViewMode::List,
             columns: vec![
                 col(ColumnId::Name, 320),
-                col(ColumnId::Size, 90),
+                col(ColumnId::Size, 130),
                 col(ColumnId::Modified, 140),
                 col(ColumnId::Mime, 160),
             ],
