@@ -276,6 +276,7 @@ pub(super) fn show_settings(ui: &crate::AppWindow, cfg: &files_core::config::Con
     ui.global::<crate::Theme>().set_phosphor(cfg.phosphor);
     ui.set_set_phosphor(cfg.phosphor);
     ui.set_set_hidden(cfg.default_view.show_hidden);
+    ui.set_set_tree(!cfg.flat_sidebar);
     ui.set_set_terminal(cfg.terminal.clone().unwrap_or_default().into());
 }
 
@@ -292,6 +293,10 @@ impl App {
         match key {
             "phosphor" => cfg.phosphor = value == "true",
             "hidden" => cfg.default_view.show_hidden = value == "true",
+            "tree" => {
+                cfg.flat_sidebar = value != "true";
+                self.flat_side = cfg.flat_sidebar;
+            }
             "terminal" => cfg.terminal = Some(value.trim().to_string()).filter(|t| !t.is_empty()),
             _ => return,
         }

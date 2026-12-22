@@ -1087,7 +1087,6 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             }),
             Box::new(|ui, c| {
                 let there = c.big.parent().unwrap().join("f00001").exists();
-                shot(ui, "spring-drop");
                 expect(
                     there && !ui.global::<Drag>().get_active(),
                     format!(
@@ -1097,6 +1096,33 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                         ui.get_status()
                     ),
                 )
+            }),
+        ),
+        (
+            "a place's arrow lists its subfolders in the sidebar",
+            Box::new(|ui, _| click(ui, 14.0, 127.0)),
+            Box::new(|ui, _| {
+                let n = ui.get_side_items().row_count();
+                let deep = (0..n)
+                    .filter_map(|i| ui.get_side_items().row_data(i))
+                    .filter(|r| r.depth == 1)
+                    .count();
+                shot(ui, "side-tree");
+                expect(
+                    deep > 0 && ui.get_side_items().row_data(0).unwrap().expanded,
+                    format!("{n} lines, {deep} inside"),
+                )
+            }),
+        ),
+        (
+            "the arrow again hides them",
+            Box::new(|ui, _| click(ui, 14.0, 127.0)),
+            Box::new(|ui, _| {
+                let deep = (0..ui.get_side_items().row_count())
+                    .filter_map(|i| ui.get_side_items().row_data(i))
+                    .filter(|r| r.depth > 0)
+                    .count();
+                expect(deep == 0, format!("{deep} still inside"))
             }),
         ),
         (

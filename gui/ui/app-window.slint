@@ -60,10 +60,11 @@ export component AppWindow inherits Window {
     callback drop-column(int, length);
     callback drag-start(int); callback drag-drop(bool, bool);
     in property <int> name-col; in property <length> name-x: 8px;
+    callback side-toggle(int); callback side-go(int); in property <[PlaceItem]> side-items;
     callback target-place(int); callback target-crumb(int); in property <bool> target-bookmark;
     function target-menu(p: Point) { tm.show({x: p.x - probe.absolute-position.x, y: p.y - probe.absolute-position.y}); }
     function header-menu(p: Point) { hm.show({x: p.x - probe.absolute-position.x, y: p.y - probe.absolute-position.y}); }
-    in-out property <bool> settings-open; in property <bool> set-phosphor; in property <bool> set-hidden; in property <string> set-terminal;
+    in-out property <bool> settings-open; in property <bool> set-phosphor; in property <bool> set-hidden; in property <bool> set-tree; in property <string> set-terminal;
     callback setting(string, string);
     out property <length> m-col-width: miller.col-width;
     in property <int> total;
@@ -121,6 +122,7 @@ export component AppWindow inherits Window {
             MenuItem { title: "Show/Hide dotfiles    Ctrl+H"; activated => { bar("hidden"); } }
             MenuItem { title: "Choose columns…"; activated => { picker-open = true; } }
             MenuItem { title: "Side panel    i"; activated => { panel-toggle(); keys.focus(); } }
+            MenuItem { title: (set-tree ? "✓  " : "     ") + "Folder tree in sidebar"; activated => { setting("tree", set-tree ? "false" : "true"); } }
         }
         Menu { title: "Go";
             MenuItem { title: "Back    Alt+Left"; activated => { back(); keys.focus(); } }
@@ -218,7 +220,7 @@ export component AppWindow inherits Window {
             }
             HorizontalLayout {
               vertical-stretch: 1;
-              Sidebar { places: places; go(i) => { go-place(i); keys.focus(); } context(i, p) => { target-place(i); target-menu(p); } }
+              Sidebar { places: side-items; go(i) => { side-go(i); keys.focus(); } context(i, p) => { target-place(i); target-menu(p); } toggle(i) => { side-toggle(i); } }
               cm := ContextMenuArea {
               enabled: false;
               Menu {
@@ -301,7 +303,7 @@ export component AppWindow inherits Window {
     }
     if settings-open: Settings {
         x: parent.width - self.width - 12px; y: 100px;
-        phosphor: set-phosphor; hidden: set-hidden; terminal: set-terminal;
+        phosphor: set-phosphor; hidden: set-hidden; tree: set-tree; terminal: set-terminal;
         set(k, v) => { setting(k, v); } close => { close-overlays(); }
     }
     if ow-open: OpenWith {

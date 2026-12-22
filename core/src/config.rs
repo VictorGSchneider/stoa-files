@@ -9,6 +9,8 @@ pub struct Config {
     pub default_view: ViewConfig,
     pub phosphor: bool,
     pub terminal: Option<String>,
+    /// The sidebar lists places only, without arrows to open their subfolders.
+    pub flat_sidebar: bool,
 }
 
 pub fn config_dir() -> PathBuf {

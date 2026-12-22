@@ -99,7 +99,7 @@ impl App {
             return Some(e.path.clone());
         }
         match self.drop_other.as_ref()? {
-            (k, i) if k == "place" => self.places.get(*i).map(|p| p.path.clone()),
+            (k, i) if k == "place" => self.side_rows().get(*i).map(|r| r.path.clone()),
             (k, i) if k == "crumb" => self.crumb_path(*i),
             _ => Some(self.shown_folder()),
         }
@@ -124,6 +124,54 @@ impl App {
             }
             None => {}
         }
+        self.refresh();
+    }
+
+    /// The sidebar's lines: places, and the subfolders of open ones.
+    pub(super) fn side_rows(&self) -> Vec<crate::state::SideRow> {
+        let paths: Vec<PathBuf> = self.places.iter().map(|p| p.path.clone()).collect();
+        if self.flat_side {
+            crate::state::SideTree::default().rows(&paths)
+        } else {
+            self.side.rows(&paths)
+        }
+    }
+
+    /// The arrow of sidebar line `i`: list its subfolders under it, or hide them.
+    pub(super) fn side_toggle(&mut self, i: usize) {
+        let Some(path) = self.side_rows().get(i).map(|r| r.path.clone()) else {
+            return;
+        };
+        if self.side.is_open(&path) {
+            self.side.close(&path);
+            self.refresh();
+            return;
+        }
+        self.side.open(path.clone());
+        let hidden = self.tab().view.show_hidden;
+        std::thread::spawn(move || {
+            let mut subs: Vec<PathBuf> = std::fs::read_dir(&path)
+                .map(|rd| {
+                    rd.flatten()
+                        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                        .filter(|e| hidden || !e.file_name().as_encoded_bytes().starts_with(b"."))
+                        .map(|e| e.path())
+                        .collect()
+                })
+                .unwrap_or_default();
+            subs.sort_by_key(|p| {
+                p.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase()
+            });
+            let _ = slint::invoke_from_event_loop(move || {
+                with(|a| {
+                    a.side.loaded(path, subs);
+                    a.refresh();
+                });
+            });
+        });
         self.refresh();
     }
 }

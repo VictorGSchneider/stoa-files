@@ -2,14 +2,17 @@ import { Theme } from "theme.slint";
 import { TipArea } from "tip.slint";
 import { Drag } from "drag.slint";
 
-export struct PlaceItem { name: string, path: string, icon: string, current: bool }
+export struct PlaceItem { name: string, path: string, icon: string, current: bool, depth: int, expandable: bool, expanded: bool }
 
 export component Sidebar inherits Rectangle {
     in property <[PlaceItem]> places;
     callback go(int);
     /// Right click on place `i`, at a window point.
     callback context(int, Point);
+    /// The arrow of line `i`: show or hide its subfolders.
+    callback toggle(int);
     width: 190px; background: Theme.bg-dark;
+    Flickable {
     VerticalLayout {
         padding: 6px; spacing: 1px; alignment: start;
         for p[i] in places: Rectangle {
@@ -17,8 +20,9 @@ export component Sidebar inherits Rectangle {
             background: drop-here ? Theme.accent.with-alpha(0.35) : (p.current ? Theme.bg-light : (t.has-hover ? Theme.bg : transparent));
             property <bool> drop-here: Drag.over(self.absolute-position, self.width, self.height);
             changed drop-here => { if (self.drop-here) { Drag.enter("place", i); } else { Drag.leave("place", i); } }
-            Text { x: 8px; width: 18px; text: p.icon; color: Theme.accent; vertical-alignment: center; }
-            Text { x: 30px; width: parent.width - 36px; text: p.name; overflow: elide; vertical-alignment: center;
+            property <length> indent: p.depth * 14px;
+            Text { x: 18px + indent; width: 18px; text: p.icon; color: Theme.accent; vertical-alignment: center; }
+            Text { x: (p.icon == "" ? 20px : 36px) + indent; width: parent.width - self.x - 6px; text: p.name; overflow: elide; vertical-alignment: center;
                    color: p.current ? Theme.accent : Theme.fg; }
             t := TipArea {
                 tip: p.path; clicked => { go(i); }
@@ -28,6 +32,13 @@ export component Sidebar inherits Rectangle {
                     }
                 }
             }
+            if p.expandable: TipArea {
+                x: 2px + indent; width: 16px;
+                tip: p.expanded ? "Hide subfolders" : "Show subfolders";
+                clicked => { toggle(i); }
+                Text { text: p.expanded ? "▾" : "▸"; color: Theme.fg-dim; horizontal-alignment: center; vertical-alignment: center; }
+            }
         }
+    }
     }
 }

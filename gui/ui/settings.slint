@@ -5,10 +5,11 @@ import { TipArea } from "tip.slint";
 export component Settings inherits Rectangle {
     in property <bool> phosphor;
     in property <bool> hidden;
+    in property <bool> tree;
     in property <string> terminal;
     callback set(string, string); // key, value
     callback close();
-    width: 420px; height: 210px;
+    width: 420px; height: 244px;
     background: Theme.bg-light; border-radius: 6px; border-width: 1px; border-color: Theme.accent;
     TouchArea {}
     VerticalLayout {
@@ -30,6 +31,13 @@ export component Settings inherits Rectangle {
                 Text { text: "Show dotfiles everywhere (Ctrl+H)"; color: Theme.fg; vertical-alignment: center; }
             }
             TipArea { tip: "One setting for every folder"; clicked => { set("hidden", hidden ? "false" : "true"); } }
+        }
+        Rectangle { height: 24px;
+            HorizontalLayout { spacing: 8px;
+                Text { width: 22px; text: tree ? "☑" : "☐"; color: Theme.accent; vertical-alignment: center; }
+                Text { text: "Folder tree in the sidebar"; color: Theme.fg; vertical-alignment: center; }
+            }
+            TipArea { tip: "Arrows next to the places open their subfolders"; clicked => { set("tree", tree ? "false" : "true"); } }
         }
         Text { text: "Terminal (empty: the first one found)"; color: Theme.fg-dim; font-size: 12px; }
         Rectangle { height: 28px; background: Theme.bg-dark; border-radius: 4px;

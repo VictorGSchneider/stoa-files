@@ -770,3 +770,66 @@ pub fn drop_kind(
     }
     Some(mv)
 }
+
+/// The sidebar as a folder tree: which folders are open and their subfolders.
+#[derive(Default)]
+pub struct SideTree {
+    open: std::collections::HashMap<PathBuf, Option<Vec<PathBuf>>>,
+}
+
+/// One sidebar line: a place (`place` is its index) or a folder inside one.
+#[derive(Debug, Clone)]
+pub struct SideRow {
+    pub path: PathBuf,
+    pub depth: usize,
+    pub place: Option<usize>,
+}
+
+impl SideTree {
+    /// Opens `p`; its subfolders come later through `loaded`.
+    pub fn open(&mut self, p: PathBuf) {
+        self.open.insert(p, None);
+    }
+
+    pub fn loaded(&mut self, p: PathBuf, subfolders: Vec<PathBuf>) {
+        if let Some(slot) = self.open.get_mut(&p) {
+            *slot = Some(subfolders);
+        }
+    }
+
+    pub fn is_open(&self, p: &Path) -> bool {
+        self.open.contains_key(p)
+    }
+
+    /// Closes `p` and everything open inside it.
+    pub fn close(&mut self, p: &Path) {
+        self.open.retain(|k, _| !k.starts_with(p));
+    }
+
+    pub fn rows(&self, places: &[PathBuf]) -> Vec<SideRow> {
+        let mut out = vec![];
+        for (i, p) in places.iter().enumerate() {
+            out.push(SideRow {
+                path: p.clone(),
+                depth: 0,
+                place: Some(i),
+            });
+            self.under(p, 1, &mut out);
+        }
+        out
+    }
+
+    fn under(&self, p: &Path, depth: usize, out: &mut Vec<SideRow>) {
+        let Some(Some(subs)) = self.open.get(p) else {
+            return;
+        };
+        for s in subs {
+            out.push(SideRow {
+                path: s.clone(),
+                depth,
+                place: None,
+            });
+            self.under(s, depth + 1, out);
+        }
+    }
+}

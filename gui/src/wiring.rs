@@ -60,6 +60,9 @@ struct App {
     drop_other: Option<(String, usize)>,
     /// Opens a path bar folder when a drag rests on it.
     spring: slint::Timer,
+    /// The sidebar tree: open folders, the lines on screen, and whether it is off.
+    side: crate::state::SideTree,
+    flat_side: bool,
 }
 
 mod drag;
@@ -164,6 +167,8 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         drop_row: None,
         drop_other: None,
         spring: slint::Timer::default(),
+        side: Default::default(),
+        flat_side: files_core::config::Config::load().flat_sidebar,
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -305,9 +310,11 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     });
     ui.on_target_place(|i| {
         with(|a| {
-            if let Some(p) = a.places.get(i as usize) {
-                a.target = p.path.clone();
-                let bm = p.kind == PlaceKind::Bookmark;
+            if let Some(r) = a.side_rows().get(i as usize).cloned() {
+                a.target = r.path;
+                let bm = r
+                    .place
+                    .is_some_and(|k| a.places[k].kind == PlaceKind::Bookmark);
                 if let Some(ui) = a.ui.upgrade() {
                     ui.set_target_bookmark(bm);
                 }
@@ -342,6 +349,16 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     });
     ui.global::<Drag>().on_leave(|k, i| {
         with(|a| a.drag_leave(k.to_string(), i as usize));
+    });
+    ui.on_side_go(|i| {
+        with(|a| {
+            if let Some(p) = a.side_rows().get(i as usize).map(|r| r.path.clone()) {
+                a.go(p);
+            }
+        });
+    });
+    ui.on_side_toggle(|i| {
+        with(|a| a.side_toggle(i as usize));
     });
     ui.on_op_cancel(|| {
         with(|a| a.op_cancel());
@@ -1561,9 +1578,40 @@ impl App {
                 path: p.path.to_string_lossy().as_ref().into(),
                 icon: icon(p.kind).into(),
                 current: p.path == t.cur,
+                depth: 0,
+                expandable: false,
+                expanded: false,
             })
             .collect();
         sync(ui.get_places(), |m| ui.set_places(m), places);
+        let side: Vec<PlaceItem> = self
+            .side_rows()
+            .iter()
+            .map(|r| {
+                let place = r.place.map(|k| &self.places[k]);
+                PlaceItem {
+                    name: place
+                        .map_or_else(
+                            || {
+                                r.path
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .into_owned()
+                            },
+                            |p| p.name.clone(),
+                        )
+                        .into(),
+                    path: r.path.to_string_lossy().as_ref().into(),
+                    icon: place.map_or("", |p| icon(p.kind)).into(),
+                    current: r.path == t.cur,
+                    depth: r.depth as i32,
+                    expandable: !self.flat_side && place.is_none_or(|p| p.kind != PlaceKind::Trash),
+                    expanded: self.side.is_open(&r.path),
+                }
+            })
+            .collect();
+        sync(ui.get_side_items(), |m| ui.set_side_items(m), side);
         let choices: Vec<ColumnChoice> = all_columns(&t.view)
             .iter()
             .map(|c| ColumnChoice {
