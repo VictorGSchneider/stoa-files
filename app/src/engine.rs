@@ -237,9 +237,11 @@ fn open(
     let out = out.clone();
     std::thread::spawn(move || {
         let current = || live.load(Ordering::SeqCst) == generation;
-        let view = ViewStore::open(&db)
+        let mut view = ViewStore::open(&db)
             .map(|s| s.resolve(&path, &cfg))
             .unwrap_or_else(|_| cfg.default_view.clone());
+        // Dotfiles are one setting for every folder (Ctrl+H), not per folder.
+        view.show_hidden = cfg.default_view.show_hidden;
         if !current() {
             return;
         }

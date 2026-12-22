@@ -280,6 +280,12 @@ pub(super) fn show_settings(ui: &crate::AppWindow, cfg: &files_core::config::Con
 }
 
 impl App {
+    /// Ctrl+H: dotfiles on or off everywhere, saved as a setting.
+    pub(super) fn toggle_hidden(&mut self) {
+        let on = self.tab().view.show_hidden;
+        self.setting("hidden", if on { "false" } else { "true" });
+    }
+
     /// One setting changed: saved to config.toml at once, and applied.
     pub(super) fn setting(&mut self, key: &str, value: &str) {
         let mut cfg = files_core::config::Config::load();
@@ -295,6 +301,27 @@ impl App {
         };
         if let Some(ui) = self.ui.upgrade() {
             show_settings(&ui, &cfg);
+        }
+        if key == "hidden" {
+            let on = cfg.default_view.show_hidden;
+            if self.status == "Settings saved" {
+                self.status = if on {
+                    "Dotfiles shown"
+                } else {
+                    "Dotfiles hidden"
+                }
+                .into();
+            }
+            let (cap, per) = (self.capacity, self.per_row);
+            for (_, t) in &mut self.tabs {
+                for k in 0..=t.children.len() {
+                    let c = t.col_mut(k);
+                    let mut v = c.view.clone();
+                    v.show_hidden = on;
+                    c.set_view(v);
+                    c.clamp_first(cap, per);
+                }
+            }
         }
         self.engine.send(files_app::engine::Command::SetConfig(cfg));
         self.refresh();

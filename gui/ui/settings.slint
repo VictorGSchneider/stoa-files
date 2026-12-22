@@ -27,9 +27,9 @@ export component Settings inherits Rectangle {
         Rectangle { height: 24px;
             HorizontalLayout { spacing: 8px;
                 Text { width: 22px; text: hidden ? "☑" : "☐"; color: Theme.accent; vertical-alignment: center; }
-                Text { text: "Show dotfiles in folders never set up"; color: Theme.fg; vertical-alignment: center; }
+                Text { text: "Show dotfiles everywhere (Ctrl+H)"; color: Theme.fg; vertical-alignment: center; }
             }
-            TipArea { tip: "Folders you already set up keep their own choice"; clicked => { set("hidden", hidden ? "false" : "true"); } }
+            TipArea { tip: "One setting for every folder"; clicked => { set("hidden", hidden ? "false" : "true"); } }
         }
         Text { text: "Terminal (empty: the first one found)"; color: Theme.fg-dim; font-size: 12px; }
         Rectangle { height: 28px; background: Theme.bg-dark; border-radius: 4px;

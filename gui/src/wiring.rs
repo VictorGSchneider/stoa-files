@@ -734,9 +734,7 @@ impl App {
                 self.refresh();
             }
             Action::Hidden => {
-                let mut v = self.tab().view.clone();
-                v.show_hidden = !v.show_hidden;
-                self.set_view(v);
+                self.toggle_hidden();
             }
             Action::Mode(m) => {
                 let mut v = self.tab().view.clone();
@@ -951,9 +949,7 @@ impl App {
                 later(&ui, |ui| ui.invoke_edit_path());
             }
         } else if ctrl && text.eq_ignore_ascii_case("h") {
-            let mut v = self.tab().view.clone();
-            v.show_hidden = !v.show_hidden;
-            self.set_view(v);
+            self.toggle_hidden();
         } else if ctrl && text == "'" {
             self.engine.send(Command::OpenTerminal {
                 dir: self.tab().cur.clone(),
@@ -1028,9 +1024,7 @@ impl App {
             "rename" => self.key(&SharedString::from(Key::F2), false, false, false),
             "home" => self.go(PathBuf::from(std::env::var_os("HOME").unwrap_or_default())),
             "hidden" => {
-                let mut v = self.tab().view.clone();
-                v.show_hidden = !v.show_hidden;
-                self.set_view(v);
+                self.toggle_hidden();
             }
             s if s.starts_with("sort-") => {
                 let col = match s {

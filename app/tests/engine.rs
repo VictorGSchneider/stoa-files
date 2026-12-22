@@ -294,3 +294,32 @@ fn folders_get_their_item_count_after_the_listing() {
     let sub = upsert.iter().find(|x| x.display_name() == "sub").unwrap();
     assert_eq!(sub.items, Some(3));
 }
+
+#[test]
+fn dotfiles_follow_the_global_setting_not_the_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("d");
+    std::fs::create_dir(&d).unwrap();
+    let (e, rx) = start(t.path());
+    let v = files_core::view::ViewConfig {
+        show_hidden: true,
+        ..Default::default()
+    };
+    e.send(Command::SetView {
+        path: d.clone(),
+        view: v,
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: d.clone(),
+    });
+    let ev = until(&rx, |e| matches!(e, Event::DirStarted { .. }));
+    let Some(Event::DirStarted { view, .. }) = ev.last() else {
+        unreachable!()
+    };
+    assert!(
+        !view.show_hidden,
+        "the folder's own choice should not count"
+    );
+}
