@@ -623,8 +623,8 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             Box::new(|ui, _| ctrl(ui, "h")),
             Box::new(|ui, _| {
                 expect(
-                    !ui.get_menu_hidden(),
-                    format!("Ctrl+H did not reach the window (total {})", ui.get_total()),
+                    !ui.get_menu_hidden() && ui.get_total() == 5 && ui.get_rows().row_count() == 5,
+                    format!("Ctrl+H: hidden {} total {} rows {}", ui.get_menu_hidden(), ui.get_total(), ui.get_rows().row_count()),
                 )
             }),
         ),

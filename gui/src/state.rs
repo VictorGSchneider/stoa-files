@@ -166,6 +166,15 @@ impl TabState {
         self.selected_path = self.rows.entry(i).map(|e| e.path.clone());
     }
 
+    /// Keeps the first row on screen inside the list after it shrank
+    /// (dotfiles hidden, files deleted): the last page stays full.
+    pub fn clamp_first(&mut self, capacity: usize, per_row: usize) {
+        let per = per_row.max(1);
+        let last_page = self.rows.len().saturating_sub(capacity.max(1));
+        let first = self.first.min(last_page.div_ceil(per) * per);
+        self.first = first / per * per;
+    }
+
     /// Ctrl-click: row `i` in or out of the selection; the cursor goes there.
     pub fn toggle_mark(&mut self, i: usize) {
         if self.marked.is_empty()

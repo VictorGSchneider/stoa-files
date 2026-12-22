@@ -574,7 +574,9 @@ impl App {
     }
 
     fn set_view(&mut self, v: files_core::view::ViewConfig) {
+        let (cap, per) = (self.capacity, self.per_row);
         self.tab_mut().set_view(v.clone());
+        self.tab_mut().clamp_first(cap, per);
         let path = self.tab().cur.clone();
         self.engine.send(Command::SetView { path, view: v });
         self.refresh();
@@ -1242,7 +1244,7 @@ impl App {
             | Event::Relisted { tab, .. } => *tab,
             _ => return,
         };
-        let cur = self.current;
+        let (cur, cap, per) = (self.current, self.capacity, self.per_row);
         let found = self.tabs.iter_mut().enumerate().find_map(|(i, (id, t))| {
             let target = if *id == tab {
                 Some(t)
@@ -1253,7 +1255,10 @@ impl App {
         });
         if let Some((i, target)) = found
             && target.apply(ev)
-            && i == cur
+            && {
+                target.clamp_first(cap, per);
+                i == cur
+            }
         {
             self.refresh();
         }
