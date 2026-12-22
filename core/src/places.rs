@@ -177,3 +177,25 @@ pub fn places() -> Vec<Place> {
         &read("/proc/self/mountinfo".into()),
     )
 }
+
+/// The GTK bookmarks file without the line for `path`.
+pub fn without_bookmark(text: &str, path: &Path) -> String {
+    text.lines()
+        .filter(|line| {
+            let uri = line.split_once(' ').map_or(*line, |x| x.0);
+            uri.strip_prefix("file://")
+                .is_none_or(|rest| Path::new(&unescape(rest)) != path)
+        })
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+/// Takes `path` out of ~/.config/gtk-3.0/bookmarks.
+pub fn unbookmark(path: &Path) -> std::io::Result<()> {
+    let f = crate::config::config_dir()
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+        .join("gtk-3.0/bookmarks");
+    let text = std::fs::read_to_string(&f)?;
+    std::fs::write(&f, without_bookmark(&text, path))
+}

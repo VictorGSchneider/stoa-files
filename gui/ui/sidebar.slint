@@ -6,6 +6,8 @@ export struct PlaceItem { name: string, path: string, icon: string, current: boo
 export component Sidebar inherits Rectangle {
     in property <[PlaceItem]> places;
     callback go(int);
+    /// Right click on place `i`, at a window point.
+    callback context(int, Point);
     width: 190px; background: Theme.bg-dark;
     VerticalLayout {
         padding: 6px; spacing: 1px; alignment: start;
@@ -15,7 +17,14 @@ export component Sidebar inherits Rectangle {
             Text { x: 8px; width: 18px; text: p.icon; color: Theme.accent; vertical-alignment: center; }
             Text { x: 30px; width: parent.width - 36px; text: p.name; overflow: elide; vertical-alignment: center;
                    color: p.current ? Theme.accent : Theme.fg; }
-            t := TipArea { tip: p.path; clicked => { go(i); } }
+            t := TipArea {
+                tip: p.path; clicked => { go(i); }
+                pointer-event(e) => {
+                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                        context(i, {x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y});
+                    }
+                }
+            }
         }
     }
 }

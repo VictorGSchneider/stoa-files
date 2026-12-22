@@ -57,6 +57,10 @@ export component AppWindow inherits Window {
     in property <bool> can-paste;
     in property <[string]> crumbs; callback go-crumb(int);
     callback drop-column(int, length);
+    in property <int> name-col; in property <length> name-x: 8px;
+    callback target-place(int); callback target-crumb(int); in property <bool> target-bookmark;
+    function target-menu(p: Point) { tm.show({x: p.x - probe.absolute-position.x, y: p.y - probe.absolute-position.y}); }
+    function header-menu(p: Point) { hm.show({x: p.x - probe.absolute-position.x, y: p.y - probe.absolute-position.y}); }
     in-out property <bool> settings-open; in property <bool> set-phosphor; in property <bool> set-hidden; in property <string> set-terminal;
     callback setting(string, string);
     out property <length> m-col-width: miller.col-width;
@@ -188,7 +192,14 @@ export component AppWindow inherits Window {
                             width: ct.preferred-width + 16px; border-radius: 3px;
                             background: ca.has-hover ? Theme.bg-light : (i == crumbs.length - 1 ? Theme.accent.with-alpha(0.22) : transparent);
                             ct := Text { text: c; color: i == crumbs.length - 1 ? Theme.accent : Theme.fg; vertical-alignment: center; }
-                            ca := TipArea { tip: "Go to " + c; clicked => { go-crumb(i); keys.focus(); } }
+                            ca := TipArea {
+                                tip: "Go to " + c; clicked => { go-crumb(i); keys.focus(); }
+                                pointer-event(e) => {
+                                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                                        target-crumb(i); target-menu({x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y});
+                                    }
+                                }
+                            }
                         }
                     }
                     path-input := TextInput {
@@ -203,7 +214,7 @@ export component AppWindow inherits Window {
             }
             HorizontalLayout {
               vertical-stretch: 1;
-              Sidebar { places: places; go(i) => { go-place(i); keys.focus(); } }
+              Sidebar { places: places; go(i) => { go-place(i); keys.focus(); } context(i, p) => { target-place(i); target-menu(p); } }
               cm := ContextMenuArea {
               enabled: false;
               Menu {
@@ -228,9 +239,9 @@ export component AppWindow inherits Window {
               }
               list := FileList {
                 visible: mode == 0;
-                columns: columns; rows: rows; total: total; first: first;
+                columns: columns; rows: rows; total: total; first: first; name-col: name-col; name-x: name-x;
                 scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n, c, s) => { select(n, c, s); keys.focus(); } toggle(n) => { toggle(n); keys.focus(); } context(x, y) => { cm.show({x: x, y: y}); }
-                sort(n) => { sort(n); } drop-column(i, x) => { drop-column(i, x); } resize-column(i, w) => { resize-column(i, w); } resize-done => { resize-done(); }
+                sort(n) => { sort(n); } drop-column(i, x) => { drop-column(i, x); } header-context(p) => { header-menu(p); } resize-column(i, w) => { resize-column(i, w); } resize-done => { resize-done(); }
               }
               grid := IconGrid {
                 visible: mode == 1 || mode == 2; compact: mode == 2;
@@ -297,5 +308,22 @@ export component AppWindow inherits Window {
         x: (parent.width - self.width) / 2; y: 90px; title: ql-title; sub: ql-sub; lines: ql-lines; picture: ql-picture; has-picture: ql-has-picture; close => { close-overlays(); }
     }
     probe := Rectangle { x: 0; y: 0; width: 0; height: 0; }
+    tm := ContextMenuArea {
+        x: 0; y: 0; width: 0; height: 0; enabled: false;
+        Menu {
+            MenuItem { title: "Open"; activated => { bar("t-open"); } }
+            MenuItem { title: "Open in new tab"; activated => { bar("t-tab"); } }
+            MenuItem { title: "Open terminal here"; activated => { bar("t-term"); } }
+            MenuItem { title: "Copy path"; activated => { bar("t-copy"); } }
+            MenuItem { title: "Remove from bookmarks"; enabled: target-bookmark; activated => { bar("t-unbookmark"); } }
+        }
+    }
+    hm := ContextMenuArea {
+        x: 0; y: 0; width: 0; height: 0; enabled: false;
+        Menu {
+            for c[i] in column-choices: MenuItem { title: (c.visible ? "✓  " : "     ") + c.title; activated => { toggle-column(i); keys.focus(); } }
+            MenuItem { title: "Choose and order…"; activated => { picker-open = true; } }
+        }
+    }
     TipBalloon { max-x: root.width; max-y: root.height; origin: probe.absolute-position; }
 }

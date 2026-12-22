@@ -993,8 +993,38 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             }),
         ),
         (
+            "right click on a header lists the columns",
+            Box::new(|ui, _| {
+                right(ui, 300.0, 120.0);
+                click(ui, 380.0, 268.0);
+            }),
+            Box::new(|ui, _| {
+                let c: Vec<String> = (0..ui.get_columns().row_count())
+                    .map(|i| ui.get_columns().row_data(i).unwrap().title.to_string())
+                    .collect();
+                shot(ui, "moved-name");
+                expect(c.contains(&"Created".to_string()), format!("{c:?}"))
+            }),
+        ),
+        (
+            "right click on a place offers what to do with it",
+            Box::new(|ui, _| {
+                right(ui, 60.0, 127.0);
+                click(ui, 140.0, 179.0);
+            }),
+            Box::new(|ui, _| {
+                expect(
+                    ui.get_tabs().row_count() == 2,
+                    format!("tabs {}", ui.get_tabs().row_count()),
+                )
+            }),
+        ),
+        (
             "a path bar button goes to that folder",
-            Box::new(|ui, _| click(ui, 222.0, 89.0)),
+            Box::new(|ui, _| {
+                key(ui, Key::Escape);
+                click(ui, 222.0, 89.0);
+            }),
             Box::new(|ui, _| expect(path(ui) == "/tmp", path(ui))),
         ),
     ]

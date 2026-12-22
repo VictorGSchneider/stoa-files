@@ -16,10 +16,15 @@ export component FileList inherits Rectangle {
     callback activate(int);
     callback select(int, bool, bool); // row, ctrl, shift
     callback toggle(int); // a folder's arrow: expand or collapse
+    /// Where the Name column is: its index among the visible ones, and its left edge.
+    in property <int> name-col: 0;
+    in property <length> name-x: 8px;
     callback context(length, length);
     callback sort(int);
     /// A header dragged to `x`, in header coordinates.
     callback drop-column(int, length);
+    /// Right click on a header, at a window point: which columns to show.
+    callback header-context(Point);
     property <int> drag-col: -1;
     property <length> drag-x;
     property <bool> was-drag;
@@ -52,6 +57,9 @@ export component FileList inherits Rectangle {
                     }
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.down) { root.was-drag = false; }
+                        if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                            header-context({x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y});
+                        }
                         if (e.kind == PointerEventKind.up && root.drag-col == i) { drop-column(i, root.drag-x); root.drag-col = -1; }
                     }
                 }
@@ -84,13 +92,15 @@ export component FileList inherits Rectangle {
         background: row.selected ? Theme.accent : (Math.mod(first + r, 2) == 0 ? Theme.bg : Theme.bg-dark);
         HorizontalLayout {
             padding-left: 8px;
-            Rectangle { width: row.depth * 16px; }
-            for c[i] in row.cells: Text {
-                width: i < columns.length ? columns[i].width - (i == 0 ? row.depth * 16px : 0px) : 0px;
-                text: (i == 0 && row.is-dir ? (row.expanded ? "▾ " : "▸ ") : "") + c;
-                color: row.selected ? Theme.on-accent : (i == 0 && row.is-dir ? Theme.folder : (i == 0 ? Theme.fg : Theme.fg-dim));
-                font-family: i == 0 ? Theme.ui-font : Theme.mono-font; font-size: Theme.font-size - (i == 0 ? 0px : 2px);
-                vertical-alignment: center; overflow: elide;
+            for c[i] in row.cells: Rectangle {
+                width: i < columns.length ? columns[i].width : 0px;
+                Text {
+                    x: i == name-col ? row.depth * 16px : 0px; width: parent.width - self.x;
+                    text: (i == name-col && row.is-dir ? (row.expanded ? "▾ " : "▸ ") : "") + c;
+                    color: row.selected ? Theme.on-accent : (i == name-col && row.is-dir ? Theme.folder : (i == name-col ? Theme.fg : Theme.fg-dim));
+                    font-family: i == name-col ? Theme.ui-font : Theme.mono-font; font-size: Theme.font-size - (i == name-col ? 0px : 2px);
+                    vertical-alignment: center; overflow: elide;
+                }
             }
         }
         TouchArea {
@@ -100,7 +110,7 @@ export component FileList inherits Rectangle {
         scroll-event(e) => { scrolled(e.delta-y < 0 ? first + 3 : first - 3); accept }
         }
         if row.is-dir: TipArea {
-            x: 6px + row.depth * 16px; width: 18px;
+            x: name-x - 2px + row.depth * 16px; width: 18px;
             tip: row.expanded ? "Collapse (←)" : "Show what is inside, here (→)";
             clicked => { toggle(first + r); }
         }

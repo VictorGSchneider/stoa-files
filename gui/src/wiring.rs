@@ -52,6 +52,8 @@ struct App {
     job: Option<(files_ops::JobId, &'static str, usize)>,
     /// Open with: the apps on offer and the file.
     ow: (Vec<files_core::apps::App>, PathBuf),
+    /// The folder a sidebar or path bar menu acts on.
+    target: PathBuf,
 }
 
 mod ops;
@@ -150,6 +152,7 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         clip: None,
         job: None,
         ow: (vec![], PathBuf::new()),
+        target: PathBuf::new(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -288,6 +291,34 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     });
     ui.on_toggle(|i| {
         with(|a| a.toggle_tree(i as usize));
+    });
+    ui.on_target_place(|i| {
+        with(|a| {
+            if let Some(p) = a.places.get(i as usize) {
+                a.target = p.path.clone();
+                let bm = p.kind == PlaceKind::Bookmark;
+                if let Some(ui) = a.ui.upgrade() {
+                    ui.set_target_bookmark(bm);
+                }
+            }
+        });
+    });
+    ui.on_target_crumb(|i| {
+        with(|a| {
+            let t = a.tab();
+            let shown = if t.view.mode == ViewMode::Columns {
+                t.deepest()
+            } else {
+                &t.cur
+            }
+            .to_path_buf();
+            if let Some((_, p)) = crate::state::crumbs(&shown).into_iter().nth(i as usize) {
+                a.target = p;
+            }
+            if let Some(ui) = a.ui.upgrade() {
+                ui.set_target_bookmark(false);
+            }
+        });
     });
     ui.on_op_cancel(|| {
         with(|a| a.op_cancel());
@@ -944,6 +975,27 @@ impl App {
         use files_core::columns::ColumnId;
         match action {
             "open" | "term" | "copy" => self.panel_action(action),
+            "t-open" => self.go(self.target.clone()),
+            "t-tab" => self.new_tab(self.target.clone()),
+            "t-term" => self.engine.send(Command::OpenTerminal {
+                dir: self.target.clone(),
+            }),
+            "t-copy" => {
+                let mut c = std::process::Command::new("wl-copy");
+                c.arg(&self.target);
+                self.status = if files_app::launch::spawn(c).is_ok() {
+                    "Path copied".into()
+                } else {
+                    "wl-copy is not installed".into()
+                };
+            }
+            "t-unbookmark" => {
+                self.status = match files_core::places::unbookmark(&self.target) {
+                    Ok(()) => "Removed from bookmarks".into(),
+                    Err(e) => format!("Could not change the bookmarks: {e}"),
+                };
+                self.places = places();
+            }
             "mkdir" => {
                 let p = crate::state::new_folder_name(&self.shown_folder());
                 self.status = match std::fs::create_dir(&p) {
@@ -1449,6 +1501,15 @@ impl App {
             .collect();
         sync(ui.get_rows(), |m| ui.set_rows(m), rows);
         ui.set_total(t.len() as i32);
+        let vis: Vec<_> = t.view.columns.iter().filter(|c| c.visible).collect();
+        let name_col = vis.iter().position(|c| c.id == ColumnId::Name);
+        let name_x: u32 = vis
+            .iter()
+            .take(name_col.unwrap_or(0))
+            .map(|c| c.width)
+            .sum();
+        ui.set_name_col(name_col.map_or(-1, |k| k as i32));
+        ui.set_name_x(8.0 + name_x as f32);
         ui.set_first(t.first as i32);
         let status = match &t.error {
             Some(e) => e.clone(),

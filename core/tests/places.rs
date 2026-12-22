@@ -47,3 +47,10 @@ fn skips_noise() {
         "$HOME/ is not a second entry"
     );
 }
+
+#[test]
+fn removing_a_bookmark_keeps_the_others() {
+    let text = "file:///home/u/a%20b Docs\nfile:///home/u/c\nsftp://host/x\n";
+    let out = files_core::places::without_bookmark(text, std::path::Path::new("/home/u/a b"));
+    assert_eq!(out, "file:///home/u/c\nsftp://host/x\n");
+}
