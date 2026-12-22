@@ -8,6 +8,7 @@ pub mod inspect;
 pub mod listing;
 pub mod mime;
 pub mod places;
+pub mod sizes;
 pub mod trash;
 pub mod users;
 pub mod view;

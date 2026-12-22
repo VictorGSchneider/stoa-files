@@ -93,10 +93,12 @@ pub fn cell(col: ColumnId, e: &Entry) -> String {
         ColumnId::Name => e.display_name(),
         ColumnId::Size => {
             if e.is_dir() {
-                match e.items {
-                    Some(1) => "1 item".into(),
-                    Some(n) => format!("{n} items"),
-                    None => String::new(),
+                match (e.deep, e.items) {
+                    (Some(b), Some(n)) => format!("{} ({n})", human_size(b)),
+                    (Some(b), None) => human_size(b),
+                    (None, Some(1)) => "1 item".into(),
+                    (None, Some(n)) => format!("{n} items"),
+                    (None, None) => String::new(),
                 }
             } else {
                 human_size(e.size)
@@ -115,7 +117,8 @@ pub fn cell(col: ColumnId, e: &Entry) -> String {
         },
         ColumnId::Extension => extension(e),
         ColumnId::Items => e.items.map_or_else(|| "—".into(), |n| n.to_string()),
-        ColumnId::DeepSize => "—".into(),
+        ColumnId::DeepSize if e.is_dir() => e.deep.map_or_else(|| "—".into(), human_size),
+        ColumnId::DeepSize => human_size(e.size),
     }
 }
 
@@ -201,14 +204,16 @@ fn by(col: ColumnId, a: &Entry, b: &Entry) -> Ordering {
     let name = || natural_cmp(&a.name.to_string_lossy(), &b.name.to_string_lossy());
     let o = match col {
         ColumnId::Name => Ordering::Equal,
-        ColumnId::Size if a.is_dir() && b.is_dir() => a.items.cmp(&b.items),
+        ColumnId::Size | ColumnId::DeepSize if a.is_dir() && b.is_dir() => {
+            (a.deep, a.items).cmp(&(b.deep, b.items))
+        }
         ColumnId::Size => a.size.cmp(&b.size),
         ColumnId::Modified => a.mtime.cmp(&b.mtime),
         ColumnId::Created => a.btime.cmp(&b.btime),
         ColumnId::Accessed => a.atime.cmp(&b.atime),
         ColumnId::Permissions => (a.mode & 0o7777).cmp(&(b.mode & 0o7777)),
         ColumnId::Items => a.items.cmp(&b.items),
-        ColumnId::DeepSize => Ordering::Equal,
+        ColumnId::DeepSize => a.deep.unwrap_or(a.size).cmp(&b.deep.unwrap_or(b.size)),
         other => cell(other, a).cmp(&cell(other, b)),
     };
     o.then_with(name)

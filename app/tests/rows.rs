@@ -177,3 +177,19 @@ fn hiding_dotfiles_again_keeps_the_rest() {
     r.set_view(&ViewConfig::default());
     assert_eq!(names(&r), ["a", "b"]);
 }
+
+#[test]
+fn a_change_without_counts_keeps_the_known_ones() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::create_dir(t.path().join("d")).unwrap();
+    let mut e = files_core::entry::Entry::from_path(&t.path().join("d"));
+    let mut rows = files_app::rows::Rows::new(&files_core::view::ViewConfig::default());
+    e.items = Some(4);
+    e.deep = Some(900);
+    rows.apply(vec![e.clone()], &[]);
+    e.items = None;
+    e.deep = None;
+    rows.apply(vec![e], &[]);
+    let got = rows.entry(0).unwrap();
+    assert_eq!((got.items, got.deep), (Some(4), Some(900)));
+}

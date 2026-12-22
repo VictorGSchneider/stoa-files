@@ -323,3 +323,27 @@ fn dotfiles_follow_the_global_setting_not_the_folder() {
         "the folder's own choice should not count"
     );
 }
+
+#[test]
+fn folders_get_their_total_size_after_the_count() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("d");
+    std::fs::create_dir_all(d.join("sub/deeper")).unwrap();
+    std::fs::write(d.join("sub/a"), vec![0u8; 3000]).unwrap();
+    std::fs::write(d.join("sub/deeper/b"), vec![0u8; 5000]).unwrap();
+    let (e, rx) = start(t.path());
+    e.send(Command::OpenDir {
+        tab: 1,
+        path: d.clone(),
+    });
+    let ev = until(
+        &rx,
+        |e| matches!(e, Event::Changed { upsert, .. } if upsert.iter().any(|x| x.deep.is_some())),
+    );
+    let Some(Event::Changed { upsert, .. }) = ev.last() else {
+        unreachable!()
+    };
+    let sub = upsert.iter().find(|x| x.display_name() == "sub").unwrap();
+    assert!(sub.deep.unwrap() >= 8000, "{:?}", sub.deep);
+    assert_eq!(sub.items, Some(2), "the count stays");
+}

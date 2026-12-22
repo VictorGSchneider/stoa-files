@@ -127,3 +127,28 @@ fn permissions_in_words() {
     );
     assert_eq!(human_perms(0o700, false), "Owner: full · others: no access");
 }
+
+#[test]
+fn folders_show_their_total_size_once_measured() {
+    use files_core::columns::{ColumnId, SortSpec, cell, compare};
+    let t = tempfile::tempdir().unwrap();
+    let mut e = files_core::entry::Entry::from_path(t.path());
+    assert_eq!(cell(ColumnId::DeepSize, &e), "—");
+    e.items = Some(12);
+    e.deep = Some(3 * 1024 * 1024);
+    assert_eq!(cell(ColumnId::Size, &e), "3.0 MiB (12)");
+    assert_eq!(cell(ColumnId::DeepSize, &e), "3.0 MiB");
+    let mut small = e.clone();
+    small.deep = Some(10);
+    small.items = Some(500);
+    let spec = SortSpec {
+        col: ColumnId::Size,
+        desc: false,
+        dirs_first: true,
+    };
+    assert_eq!(
+        compare(&spec, &small, &e),
+        std::cmp::Ordering::Less,
+        "bytes count, not items"
+    );
+}

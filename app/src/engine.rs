@@ -271,7 +271,7 @@ fn open(
             Ok(()) => {
                 let _ = out.send(Event::DirDone { tab, generation });
                 if !remote_fs(&path) {
-                    count_items(dirs, tab, generation, &current, &out);
+                    count_items(dirs, tab, generation, &current, &out, &db);
                 }
             }
             Err(e) => {
@@ -296,6 +296,7 @@ fn count_items(
     generation: u64,
     current: &dyn Fn() -> bool,
     out: &Sender<Event>,
+    db: &std::path::Path,
 ) {
     for chunk in dirs.chunks_mut(200) {
         if !current() {
@@ -309,6 +310,29 @@ fn count_items(
             tab,
             generation,
             upsert,
+            removed: vec![],
+        });
+    }
+    // Then each folder's total size, one at a time, as `du` would; never
+    // into another mount (/proc, a disk mounted here).
+    use std::os::unix::fs::MetadataExt;
+    let dev = |p: &std::path::Path| std::fs::symlink_metadata(p).map(|m| m.dev()).ok();
+    let here = dirs.first().and_then(|d| d.path.parent().and_then(dev));
+    let Ok(cache) = files_core::sizes::SizeCache::open(db) else {
+        return;
+    };
+    for d in &mut dirs {
+        if here.is_none() || dev(&d.path) != here {
+            continue;
+        }
+        let Ok(n) = files_core::sizes::measure(&d.path, &cache, &|| !current()) else {
+            return;
+        };
+        d.deep = Some(n);
+        let _ = out.send(Event::Changed {
+            tab,
+            generation,
+            upsert: vec![d.clone()],
             removed: vec![],
         });
     }

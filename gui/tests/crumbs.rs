@@ -23,7 +23,7 @@ fn a_dragged_header_lands_where_it_was_dropped() {
             .collect::<Vec<_>>()
     };
     // Name dropped past the middle of Modified: after it.
-    let w = stoa_files::state::drop_column(&v, 0, 8.0 + 320.0 + 90.0 + 100.0);
+    let w = stoa_files::state::drop_column(&v, 0, 8.0 + 320.0 + 130.0 + 100.0);
     assert_eq!(ids(&w), [Size, Modified, Name, Mime]);
     // Mime dropped at the far left: first.
     let w = stoa_files::state::drop_column(&v, 3, 0.0);
