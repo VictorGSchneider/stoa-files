@@ -92,7 +92,7 @@ export component AppWindow inherits Window {
     MenuBar {
         Menu { title: "File";
             MenuItem { title: "New tab    Ctrl+T"; activated => { bar("tab"); } }
-            MenuItem { title: "New folder"; activated => { bar("mkdir"); } }
+            MenuItem { title: "New folder    Ctrl+Shift+N"; activated => { bar("mkdir"); } }
             MenuItem { title: "Open terminal here    Ctrl+'"; activated => { bar("term"); } }
             MenuItem { title: "Close tab    Ctrl+W"; activated => { bar("close-tab"); } }
         }

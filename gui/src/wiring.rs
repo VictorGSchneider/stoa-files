@@ -715,7 +715,7 @@ impl App {
         self.refresh();
     }
 
-    fn key(&mut self, text: &str, ctrl: bool, alt: bool, _shift: bool) {
+    fn key(&mut self, text: &str, ctrl: bool, alt: bool, shift: bool) {
         let is = |k: Key| text == SharedString::from(k).as_str();
         let page = self.capacity as isize;
         let plain = !ctrl && !alt;
@@ -734,6 +734,14 @@ impl App {
                     _ if ui.get_ql_open() => ui.set_ql_open(false),
                     _ => self.quick_look(),
                 }
+            }
+            return;
+        }
+        if ctrl && shift && !alt && text.eq_ignore_ascii_case("n") {
+            let name = crate::state::new_folder_name(&self.shown_folder());
+            let name = name.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if let Some(ui) = self.ui.upgrade() {
+                later(&ui, move |ui| ui.invoke_open_cmd(format!("mkdir {name}").into(), 6));
             }
             return;
         }

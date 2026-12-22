@@ -68,6 +68,14 @@ fn ctrl(ui: &AppWindow, t: &str) {
     ui.window()
         .dispatch_event(WindowEvent::KeyReleased { text: c });
 }
+fn ctrl_shift(ui: &AppWindow, t: &str) {
+    let s: SharedString = Key::Shift.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: s.clone() });
+    ctrl(ui, t);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: s });
+}
 fn right(ui: &AppWindow, x: f32, y: f32) {
     let p = at(x, y);
     moved(ui, p);
@@ -919,6 +927,19 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                     !ui.global::<stoa_files::Theme>().get_phosphor(),
                     "phosphor still on".into(),
                 )
+            }),
+        ),
+        (
+            "Ctrl+Shift+N asks for a name, Enter makes the folder",
+            Box::new(|ui, _| {
+                ctrl_shift(ui, "N");
+                key(ui, Key::Return);
+            }),
+            Box::new(|_, c| {
+                let made = std::fs::read_dir(&c.big).map_or(false, |rd| {
+                    rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("New folder"))
+                });
+                expect(made, "no New folder".into())
             }),
         ),
         (
