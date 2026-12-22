@@ -583,7 +583,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             "menu: Show dotfiles",
             Box::new(|ui, _| {
                 right(ui, LIST_X, row_y(3));
-                click(ui, 400.0, 453.0);
+                click(ui, 400.0, 581.0);
             }),
             Box::new(|ui, _| expect(ui.get_total() == 6, format!("total {}", ui.get_total()))),
         ),
@@ -591,7 +591,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             "menu: Sort by opens its submenu",
             Box::new(|ui, _| {
                 right(ui, LIST_X, row_y(3));
-                click(ui, 400.0, 421.0);
+                click(ui, 400.0, 549.0);
             }),
             Box::new(|ui, _| {
                 shot(ui, "menu");
@@ -600,7 +600,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         ),
         (
             "menu: Sort by > Size",
-            Box::new(|ui, _| click(ui, 680.0, 459.0)),
+            Box::new(|ui, _| click(ui, 680.0, 554.0)),
             Box::new(|ui, _| {
                 let c = ui.get_columns();
                 expect(
@@ -748,7 +748,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                     .unwrap();
                 TRASHED.with(|t| *t.borrow_mut() = name.to_string());
                 right(ui, LIST_X, row_y(3));
-                click(ui, 400.0, 389.0);
+                click(ui, 400.0, 517.0);
             }),
             Box::new(|_, c| {
                 let name = TRASHED.with(|t| t.borrow().clone());
