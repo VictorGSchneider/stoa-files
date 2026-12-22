@@ -284,5 +284,6 @@ export component AppWindow inherits Window {
     if ql-open: QuickLook {
         x: (parent.width - self.width) / 2; y: 90px; title: ql-title; sub: ql-sub; lines: ql-lines; picture: ql-picture; has-picture: ql-has-picture; close => { close-overlays(); }
     }
-    TipBalloon { max-x: root.width; max-y: root.height; }
+    probe := Rectangle { x: 0; y: 0; width: 0; height: 0; }
+    TipBalloon { max-x: root.width; max-y: root.height; origin: probe.absolute-position; }
 }

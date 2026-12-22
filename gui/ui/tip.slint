@@ -19,10 +19,13 @@ export global Tip {
 export component TipBalloon inherits Rectangle {
     in property <length> max-x;
     in property <length> max-y;
+    /// Where the window's content starts, in the coordinates Tip uses
+    /// (the menu bar sits above it).
+    in property <Point> origin;
     visible: Tip.text != "";
     width: t.preferred-width + 14px; height: 22px;
-    x: clamp(Tip.x + Tip.w / 2 - self.width / 2, 4px, max-x - self.width - 4px);
-    y: Tip.y + Tip.h + 4px + self.height > max-y ? Tip.y - self.height - 4px : Tip.y + Tip.h + 4px;
+    x: clamp(Tip.x - origin.x + Tip.w / 2 - self.width / 2, 4px, max-x - self.width - 4px);
+    y: Tip.y - origin.y + Tip.h + 2px + self.height > max-y ? Tip.y - origin.y - self.height - 2px : Tip.y - origin.y + Tip.h + 2px;
     background: Theme.bg-light; border-radius: 4px; border-width: 1px; border-color: Theme.accent;
     t := Text { x: 7px; text: Tip.text; color: Theme.fg; font-size: 12px; vertical-alignment: center; }
 }

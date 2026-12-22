@@ -17,14 +17,18 @@ export component Settings inherits Rectangle {
             Text { text: "Settings"; color: Theme.accent; vertical-alignment: center; }
             Text { width: 20px; text: "×"; color: Theme.fg-dim; vertical-alignment: center; TipArea { tip: "Close (Esc)"; clicked => { close(); } } }
         }
-        HorizontalLayout { height: 24px; spacing: 8px;
-            Text { width: 22px; text: phosphor ? "☑" : "☐"; color: Theme.accent; vertical-alignment: center; }
-            Text { text: "Phosphor look (mono, glow, scanlines)"; color: Theme.fg; vertical-alignment: center; }
+        Rectangle { height: 24px;
+            HorizontalLayout { spacing: 8px;
+                Text { width: 22px; text: phosphor ? "☑" : "☐"; color: Theme.accent; vertical-alignment: center; }
+                Text { text: "Phosphor look (mono, glow, scanlines)"; color: Theme.fg; vertical-alignment: center; }
+            }
             TipArea { tip: "Saved at once"; clicked => { set("phosphor", phosphor ? "false" : "true"); } }
         }
-        HorizontalLayout { height: 24px; spacing: 8px;
-            Text { width: 22px; text: hidden ? "☑" : "☐"; color: Theme.accent; vertical-alignment: center; }
-            Text { text: "Show dotfiles in folders never set up"; color: Theme.fg; vertical-alignment: center; }
+        Rectangle { height: 24px;
+            HorizontalLayout { spacing: 8px;
+                Text { width: 22px; text: hidden ? "☑" : "☐"; color: Theme.accent; vertical-alignment: center; }
+                Text { text: "Show dotfiles in folders never set up"; color: Theme.fg; vertical-alignment: center; }
+            }
             TipArea { tip: "Folders you already set up keep their own choice"; clicked => { set("hidden", hidden ? "false" : "true"); } }
         }
         Text { text: "Terminal (empty: the first one found)"; color: Theme.fg-dim; font-size: 12px; }

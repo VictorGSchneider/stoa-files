@@ -890,6 +890,25 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             }),
         ),
         (
+            "settings: clicking the phosphor row turns it on",
+            Box::new(|ui, _| {
+                click(ui, 959.0, 89.0);
+                click(ui, 700.0, 200.0);
+            }),
+            Box::new(|ui, _| {
+                shot(ui, "settings");
+                expect(ui.global::<stoa_files::Theme>().get_phosphor(), "phosphor still off".into())
+            }),
+        ),
+        (
+            "settings: and off again",
+            Box::new(|ui, _| {
+                click(ui, 700.0, 200.0);
+                key(ui, Key::Escape);
+            }),
+            Box::new(|ui, _| expect(!ui.global::<stoa_files::Theme>().get_phosphor(), "phosphor still on".into())),
+        ),
+        (
             "End then Home keys",
             Box::new(|ui, _| {
                 click(ui, LIST_X, row_y(2));
