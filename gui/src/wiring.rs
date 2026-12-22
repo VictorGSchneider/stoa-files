@@ -739,9 +739,15 @@ impl App {
         }
         if ctrl && shift && !alt && text.eq_ignore_ascii_case("n") {
             let name = crate::state::new_folder_name(&self.shown_folder());
-            let name = name.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let name = name
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             if let Some(ui) = self.ui.upgrade() {
-                later(&ui, move |ui| ui.invoke_open_cmd(format!("mkdir {name}").into(), 6));
+                later(&ui, move |ui| {
+                    ui.invoke_open_cmd(format!("mkdir {name}").into(), 6)
+                });
             }
             return;
         }

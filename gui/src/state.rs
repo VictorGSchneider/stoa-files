@@ -373,7 +373,11 @@ pub fn all_columns(v: &ViewConfig) -> Vec<files_core::view::ColumnSpec> {
         if !out.iter().any(|c| c.id == id) {
             out.push(files_core::view::ColumnSpec {
                 id,
-                width: 120,
+                width: if id == files_core::columns::ColumnId::Permissions {
+                    300
+                } else {
+                    120
+                },
                 visible: false,
             });
         }

@@ -56,7 +56,7 @@ fn size_cell() {
 fn perm_cell() {
     assert_eq!(
         cell(ColumnId::Permissions, &ent("f", Kind::File, 0, 0o100754)),
-        "rwxr-xr--"
+        "Owner: full · group: read & run · others: read"
     );
 }
 
@@ -107,4 +107,23 @@ fn folders_show_their_item_count() {
     e.items = Some(12);
     assert_eq!(cell(ColumnId::Size, &e), "12 items");
     assert_eq!(cell(ColumnId::Items, &e), "12");
+}
+
+#[test]
+fn permissions_in_words() {
+    use files_core::columns::human_perms;
+    assert_eq!(
+        human_perms(0o644, false),
+        "Owner: read & write · others: read"
+    );
+    assert_eq!(
+        human_perms(0o755, true),
+        "Owner: full · others: read & open"
+    );
+    assert_eq!(human_perms(0o666, false), "Everyone: read & write");
+    assert_eq!(
+        human_perms(0o640, false),
+        "Owner: read & write · group: read · others: no access"
+    );
+    assert_eq!(human_perms(0o700, false), "Owner: full · others: no access");
 }

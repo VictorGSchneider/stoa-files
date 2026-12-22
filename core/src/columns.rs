@@ -59,7 +59,8 @@ pub fn date(secs: i64) -> String {
     )
 }
 
-fn perms(mode: u32) -> String {
+/// Permissions as `ls -l` writes them, like `rwxr-xr--`.
+pub fn perms(mode: u32) -> String {
     let bits = [
         (0o400, 'r'),
         (0o200, 'w'),
@@ -104,7 +105,7 @@ pub fn cell(col: ColumnId, e: &Entry) -> String {
         ColumnId::Modified => date(e.mtime),
         ColumnId::Created => e.btime.map(date).unwrap_or_default(),
         ColumnId::Accessed => date(e.atime),
-        ColumnId::Permissions => perms(e.mode),
+        ColumnId::Permissions => human_perms(e.mode, e.is_dir()),
         ColumnId::Owner => crate::users::user_name(e.uid),
         ColumnId::Group => crate::users::group_name(e.gid),
         ColumnId::Mime => match e.kind {
@@ -227,4 +228,31 @@ pub fn compare(spec: &SortSpec, a: &Entry, b: &Entry) -> Ordering {
 
 pub fn sort(entries: &mut [Entry], spec: &SortSpec) {
     entries.sort_by(|a, b| compare(spec, a, b));
+}
+
+/// Permissions as words: "Owner: read & write · others: read". On folders
+/// the x bit is "open" (enter and list), on files "run".
+pub fn human_perms(mode: u32, dir: bool) -> String {
+    let words = |bits: u32| -> &'static str {
+        match (bits & 4 != 0, bits & 2 != 0, bits & 1 != 0) {
+            (true, true, true) => "full",
+            (true, true, false) => "read & write",
+            (true, false, true) if dir => "read & open",
+            (true, false, true) => "read & run",
+            (true, false, false) => "read",
+            (false, true, true) => "write & run",
+            (false, true, false) => "write",
+            (false, false, true) if dir => "open",
+            (false, false, true) => "run",
+            (false, false, false) => "no access",
+        }
+    };
+    let (o, g, t) = (words(mode >> 6 & 7), words(mode >> 3 & 7), words(mode & 7));
+    if o == g && g == t {
+        format!("Everyone: {o}")
+    } else if g == t {
+        format!("Owner: {o} · others: {t}")
+    } else {
+        format!("Owner: {o} · group: {g} · others: {t}")
+    }
 }

@@ -937,7 +937,8 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             }),
             Box::new(|_, c| {
                 let made = std::fs::read_dir(&c.big).map_or(false, |rd| {
-                    rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("New folder"))
+                    rd.flatten()
+                        .any(|e| e.file_name().to_string_lossy().starts_with("New folder"))
                 });
                 expect(made, "no New folder".into())
             }),
