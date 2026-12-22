@@ -4,8 +4,8 @@ Measured 2026-12-21 (file operations, menu bar and tooltips) on the development 
 
 | Folder | First list | Whole folder | RSS | CPU ticks in 5 s idle |
 |---|---|---|---|---|
-| 1,000 items | 194 ms | 197 ms | 27.3 MB | 0 |
-| 100,000 items | 47 ms | 200 ms | 60.1 MB | 0 |
+| 1,000 items | 177 ms | 182 ms | 28.1 MB | 0 |
+| 100,000 items | 60 ms | 207 ms | 60.7 MB | 0 |
 
 In a 100,000-item folder (release, `app/tests/rows.rs`): switching the sort to Type < 100 ms, 200 column-width changes < 100 ms, 100 single-file changes < 200 ms.
 
