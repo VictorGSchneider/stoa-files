@@ -7,9 +7,10 @@ import { CommandLine, KeysSheet, QuickLook } from "extras.slint";
 import { Sidebar, PlaceItem } from "sidebar.slint";
 import { Settings } from "settings.slint";
 import { Tip, TipBalloon, TipArea } from "tip.slint";
+import { Drag, DragLabel } from "drag.slint";
 import { OpStrip, ConflictDialog, OpenWith } from "ops.slint";
 import { ColumnPicker, ColumnChoice, Palette } from "overlays.slint";
-export { Theme, ColumnHeader, Row, PlaceItem, ColumnChoice, Tip }
+export { Theme, ColumnHeader, Row, PlaceItem, ColumnChoice, Tip, Drag }
 
 export struct TabInfo { title: string }
 
@@ -57,6 +58,7 @@ export component AppWindow inherits Window {
     in property <bool> can-paste;
     in property <[string]> crumbs; callback go-crumb(int);
     callback drop-column(int, length);
+    callback drag-start(int); callback drag-drop(bool, bool);
     in property <int> name-col; in property <length> name-x: 8px;
     callback target-place(int); callback target-crumb(int); in property <bool> target-bookmark;
     function target-menu(p: Point) { tm.show({x: p.x - probe.absolute-position.x, y: p.y - probe.absolute-position.y}); }
@@ -190,7 +192,9 @@ export component AppWindow inherits Window {
                         padding-top: 3px; padding-bottom: 3px; spacing: 2px;
                         for c[i] in crumbs: Rectangle {
                             width: ct.preferred-width + 16px; border-radius: 3px;
-                            background: ca.has-hover ? Theme.bg-light : (i == crumbs.length - 1 ? Theme.accent.with-alpha(0.22) : transparent);
+                            background: drop-here ? Theme.accent.with-alpha(0.45) : (ca.has-hover ? Theme.bg-light : (i == crumbs.length - 1 ? Theme.accent.with-alpha(0.22) : transparent));
+                            property <bool> drop-here: Drag.over(self.absolute-position, self.width, self.height);
+                            changed drop-here => { if (self.drop-here) { Drag.enter("crumb", i); } else { Drag.leave("crumb", i); } }
                             ct := Text { text: c; color: i == crumbs.length - 1 ? Theme.accent : Theme.fg; vertical-alignment: center; }
                             ca := TipArea {
                                 tip: "Go to " + c; clicked => { go-crumb(i); keys.focus(); }
@@ -241,7 +245,7 @@ export component AppWindow inherits Window {
                 visible: mode == 0;
                 columns: columns; rows: rows; total: total; first: first; name-col: name-col; name-x: name-x;
                 scrolled(n) => { scrolled(n); } activate(n) => { activate(n); } select(n, c, s) => { select(n, c, s); keys.focus(); } toggle(n) => { toggle(n); keys.focus(); } context(x, y) => { cm.show({x: x, y: y}); }
-                sort(n) => { sort(n); } drop-column(i, x) => { drop-column(i, x); } header-context(p) => { header-menu(p); } resize-column(i, w) => { resize-column(i, w); } resize-done => { resize-done(); }
+                sort(n) => { sort(n); } drop-column(i, x) => { drop-column(i, x); } drag-start(i) => { drag-start(i); } drag-drop(c, s) => { drag-drop(c, s); } header-context(p) => { header-menu(p); } resize-column(i, w) => { resize-column(i, w); } resize-done => { resize-done(); }
               }
               grid := IconGrid {
                 visible: mode == 1 || mode == 2; compact: mode == 2;
@@ -326,4 +330,5 @@ export component AppWindow inherits Window {
         }
     }
     TipBalloon { max-x: root.width; max-y: root.height; origin: probe.absolute-position; }
+    DragLabel { origin: probe.absolute-position; }
 }

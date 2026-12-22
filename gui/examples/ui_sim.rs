@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use stoa_files::AppWindow;
+use stoa_files::{AppWindow, Drag};
 
 type Check = Box<dyn Fn(&AppWindow, &Ctx) -> Result<(), String>>;
 type Act = Box<dyn Fn(&AppWindow, &Ctx)>;
@@ -1004,6 +1004,99 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                     .collect();
                 shot(ui, "moved-name");
                 expect(c.contains(&"Created".to_string()), format!("{c:?}"))
+            }),
+        ),
+        (
+            "dragging a file onto a folder moves it there",
+            Box::new(|ui, _| {
+                key(ui, Key::Escape);
+                moved(ui, at(600.0, row_y(1)));
+                press(ui, at(600.0, row_y(1)));
+                for k in 0..=8 {
+                    moved(ui, at(600.0, row_y(1) - 3.0 * k as f32));
+                }
+                release(ui, at(600.0, row_y(0)));
+            }),
+            Box::new(|_, c| {
+                let there = c.big.join("New folder/f00000").exists();
+                expect(
+                    there && !c.big.join("f00000").exists(),
+                    format!("moved: {there}"),
+                )
+            }),
+        ),
+        (
+            "(the list drops the moved file)",
+            Box::new(|_, _| {}),
+            Box::new(|ui, _| {
+                let names: Vec<String> = (0..3)
+                    .filter_map(|i| ui.get_rows().row_data(i))
+                    .map(|r| {
+                        r.cells
+                            .iter()
+                            .map(|c| c.to_string())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .collect();
+                expect(
+                    !names.iter().any(|n| n.contains("f00000")),
+                    format!("{names:?}"),
+                )
+            }),
+        ),
+        (
+            "a drag resting on a path bar button opens that folder",
+            Box::new(|ui, _| {
+                moved(ui, at(600.0, row_y(1)));
+                press(ui, at(600.0, row_y(1)));
+                for k in 1..=10 {
+                    let f = k as f32 / 10.0;
+                    moved(ui, at(600.0 - 315.0 * f, row_y(1) + (89.0 - row_y(1)) * f));
+                }
+            }),
+            Box::new(|ui, _| expect(ui.global::<Drag>().get_active(), "no drag".into())),
+        ),
+        (
+            "(the drag rests)",
+            Box::new(|ui, _| moved(ui, at(286.0, 89.0))),
+            // No snapshot here: rendering inside this timer swallows the spring timer.
+            Box::new(|_, _| Ok(())),
+        ),
+        (
+            "(the folder opened)",
+            Box::new(|ui, _| moved(ui, at(285.0, 89.0))),
+            Box::new(|ui, c| {
+                let parent = c.big.parent().unwrap().to_string_lossy().into_owned();
+                expect(path(ui) == parent, path(ui))
+            }),
+        ),
+        (
+            "and the drop lands in the folder it opened",
+            Box::new(|ui, _| {
+                for k in 1..=10 {
+                    moved(
+                        ui,
+                        at(
+                            285.0 + 31.5 * k as f32,
+                            89.0 + (row_y(6) - 89.0) * k as f32 / 10.0,
+                        ),
+                    );
+                }
+                release(ui, at(600.0, row_y(6)));
+            }),
+            Box::new(|ui, c| {
+                let there = c.big.parent().unwrap().join("f00001").exists();
+                shot(ui, "spring-drop");
+                expect(
+                    there && !ui.global::<Drag>().get_active(),
+                    format!(
+                        "moved: {there}, active {}, rows {}, status {}",
+                        ui.global::<Drag>().get_active(),
+                        ui.get_rows().row_count(),
+                        ui.get_status()
+                    ),
+                )
             }),
         ),
         (

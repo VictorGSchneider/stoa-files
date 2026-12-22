@@ -2,7 +2,7 @@
 use files_app::engine::Event;
 use files_app::rows::Rows;
 use files_core::view::ViewConfig;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct TabState {
     pub back: Vec<PathBuf>,
@@ -749,4 +749,24 @@ pub fn drop_column(v: &ViewConfig, from: usize, x: f32) -> ViewConfig {
     let at = vis.get(to).copied().unwrap_or(out.columns.len());
     out.columns.insert(at, col);
     out
+}
+
+/// What dropping `sources` on `dest` does: Some(true) moves, Some(false)
+/// copies, None does nothing. Same disk moves and another disk copies;
+/// Ctrl forces a copy and Shift a move.
+pub fn drop_kind(
+    sources: &[PathBuf],
+    dest: &Path,
+    ctrl: bool,
+    shift: bool,
+    same_disk: bool,
+) -> Option<bool> {
+    if sources.is_empty() || sources.iter().any(|s| dest.starts_with(s)) {
+        return None;
+    }
+    let mv = shift || (!ctrl && same_disk);
+    if mv && sources.iter().all(|s| s.parent() == Some(dest)) {
+        return None;
+    }
+    Some(mv)
 }

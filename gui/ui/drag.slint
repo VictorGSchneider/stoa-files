@@ -1,0 +1,27 @@
+// Drag and drop inside the window. The element where a drag starts keeps
+// the pointer, so targets check for themselves whether the drag point is
+// over them (`over`) and tell Rust through `Drag.enter`/`Drag.leave`.
+import { Theme } from "theme.slint";
+
+export global Drag {
+    in-out property <bool> active;
+    /// The drag point, in the same coordinates as `absolute-position`.
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <string> label;
+    callback enter(string, int); // kind ("row", "place", "crumb", "list"), index
+    callback leave(string, int);
+    public pure function over(at: Point, w: length, h: length) -> bool {
+        return self.active && self.x >= at.x && self.x < at.x + w && self.y >= at.y && self.y < at.y + h;
+    }
+}
+
+/// What follows the pointer while dragging.
+export component DragLabel inherits Rectangle {
+    in property <Point> origin;
+    visible: Drag.active;
+    x: Drag.x - origin.x + 14px; y: Drag.y - origin.y + 10px;
+    width: t.preferred-width + 16px; height: 24px;
+    background: Theme.accent; border-radius: 4px;
+    t := Text { x: 8px; text: Drag.label; color: Theme.on-accent; vertical-alignment: center; }
+}

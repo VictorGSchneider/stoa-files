@@ -2,7 +2,7 @@
 //! thread; the tabs live in a thread-local there, so nothing needs locking.
 use crate::state::TabState;
 use crate::state::{all_columns, fuzzy, middle, move_column, short_size, tag, toggle_column};
-use crate::{AppWindow, ColumnChoice, ColumnHeader, MCol, MRow, PlaceItem, Row, TabInfo};
+use crate::{AppWindow, ColumnChoice, ColumnHeader, Drag, MCol, MRow, PlaceItem, Row, TabInfo};
 use files_app::engine::{Command, Engine, Event, TabId};
 use files_core::columns::ColumnId;
 use files_core::config::{Config, state_dir};
@@ -54,8 +54,15 @@ struct App {
     ow: (Vec<files_core::apps::App>, PathBuf),
     /// The folder a sidebar or path bar menu acts on.
     target: PathBuf,
+    /// Drag and drop inside the window: what is dragged, and where it would land.
+    dragged: Vec<PathBuf>,
+    drop_row: Option<usize>,
+    drop_other: Option<(String, usize)>,
+    /// Opens a path bar folder when a drag rests on it.
+    spring: slint::Timer,
 }
 
+mod drag;
 mod ops;
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
@@ -153,6 +160,10 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         job: None,
         ow: (vec![], PathBuf::new()),
         target: PathBuf::new(),
+        dragged: vec![],
+        drop_row: None,
+        drop_other: None,
+        spring: slint::Timer::default(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -319,6 +330,18 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
                 ui.set_target_bookmark(false);
             }
         });
+    });
+    ui.on_drag_start(|i| {
+        with(|a| a.drag_start(i as usize));
+    });
+    ui.on_drag_drop(|c, s| {
+        with(|a| a.drag_drop(c, s));
+    });
+    ui.global::<Drag>().on_enter(|k, i| {
+        with(|a| a.drag_enter(k.to_string(), i as usize));
+    });
+    ui.global::<Drag>().on_leave(|k, i| {
+        with(|a| a.drag_leave(k.to_string(), i as usize));
     });
     ui.on_op_cancel(|| {
         with(|a| a.op_cancel());
@@ -1493,6 +1516,12 @@ impl App {
                 }
             })
             .collect();
+        let mut rows = rows;
+        // A drag that opened another folder keeps its row alive until the drop.
+        if !self.dragged.is_empty() {
+            let had = slint::Model::row_count(&ui.get_rows());
+            rows.resize_with(rows.len().max(had), Row::default);
+        }
         sync(ui.get_rows(), |m| ui.set_rows(m), rows);
         ui.set_total(t.len() as i32);
         let vis: Vec<_> = t.view.columns.iter().filter(|c| c.visible).collect();

@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { TipArea } from "tip.slint";
+import { Drag } from "drag.slint";
 
 export struct PlaceItem { name: string, path: string, icon: string, current: bool }
 
@@ -13,7 +14,9 @@ export component Sidebar inherits Rectangle {
         padding: 6px; spacing: 1px; alignment: start;
         for p[i] in places: Rectangle {
             height: 26px; border-radius: 4px;
-            background: p.current ? Theme.bg-light : (t.has-hover ? Theme.bg : transparent);
+            background: drop-here ? Theme.accent.with-alpha(0.35) : (p.current ? Theme.bg-light : (t.has-hover ? Theme.bg : transparent));
+            property <bool> drop-here: Drag.over(self.absolute-position, self.width, self.height);
+            changed drop-here => { if (self.drop-here) { Drag.enter("place", i); } else { Drag.leave("place", i); } }
             Text { x: 8px; width: 18px; text: p.icon; color: Theme.accent; vertical-alignment: center; }
             Text { x: 30px; width: parent.width - 36px; text: p.name; overflow: elide; vertical-alignment: center;
                    color: p.current ? Theme.accent : Theme.fg; }

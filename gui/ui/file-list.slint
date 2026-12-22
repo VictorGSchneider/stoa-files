@@ -2,6 +2,7 @@
 // position (`first`), so nothing is ever placed past ~32000 px.
 import { Theme } from "theme.slint";
 import { TipArea } from "tip.slint";
+import { Drag } from "drag.slint";
 
 export struct ColumnHeader { title: string, width: length, sorted: bool, desc: bool }
 export struct Row { cells: [string], is-dir: bool, selected: bool, depth: int, expanded: bool }
@@ -16,6 +17,12 @@ export component FileList inherits Rectangle {
     callback activate(int);
     callback select(int, bool, bool); // row, ctrl, shift
     callback toggle(int); // a folder's arrow: expand or collapse
+    /// Drag and drop: rows dragged from row `i`, then dropped (ctrl, shift).
+    callback drag-start(int);
+    callback drag-drop(bool, bool);
+    property <bool> left-down; property <bool> press-kept;
+    property <bool> drop-list: Drag.over(body.absolute-position, body.width, body.height);
+    changed drop-list => { if (self.drop-list) { Drag.enter("list", 0); } else { Drag.leave("list", 0); } }
     /// Where the Name column is: its index among the visible ones, and its left edge.
     in property <int> name-col: 0;
     in property <length> name-x: 8px;
@@ -89,7 +96,10 @@ export component FileList inherits Rectangle {
     }
     for row[r] in rows: Rectangle {
         y: Theme.row-height * (r + 1); x: 0; height: Theme.row-height; width: parent.width - 10px;
-        background: row.selected ? Theme.accent : (Math.mod(first + r, 2) == 0 ? Theme.bg : Theme.bg-dark);
+        background: row.cells.length == 0 ? transparent : row.selected ? Theme.accent : (Math.mod(first + r, 2) == 0 ? Theme.bg : Theme.bg-dark);
+        border-width: drop-here && row.is-dir ? 2px : 0px; border-color: Theme.accent;
+        property <bool> drop-here: Drag.over(self.absolute-position, self.width, self.height);
+        changed drop-here => { if (self.drop-here) { Drag.enter("row", first + r); } else { Drag.leave("row", first + r); } }
         HorizontalLayout {
             padding-left: 8px;
             for c[i] in row.cells: Rectangle {
@@ -104,7 +114,24 @@ export component FileList inherits Rectangle {
             }
         }
         TouchArea {
-            pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { select(first + r, e.modifiers.control, e.modifiers.shift); }
+            moved => {
+                if (root.left-down && !Drag.active && (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px)) {
+                    drag-start(first + r); Drag.active = true;
+                }
+                if (Drag.active) { Drag.x = self.absolute-position.x + self.mouse-x; Drag.y = self.absolute-position.y + self.mouse-y; }
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                    root.left-down = false;
+                    if (Drag.active) { Drag.active = false; drag-drop(e.modifiers.control, e.modifiers.shift); }
+                    else if (root.press-kept) { select(first + r, false, false); }
+                }
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    Drag.active = false; root.left-down = true;
+                    // A press on a marked row keeps the marks until we know it is not a drag.
+                    root.press-kept = row.selected && !e.modifiers.control && !e.modifiers.shift;
+                    if (!root.press-kept) { select(first + r, e.modifiers.control, e.modifiers.shift); }
+                }
                 if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { select(first + r, false, false); context(parent.x + self.mouse-x, parent.y + self.mouse-y); } }
             double-clicked => { activate(first + r); }
         scroll-event(e) => { scrolled(e.delta-y < 0 ? first + 3 : first - 3); accept }
