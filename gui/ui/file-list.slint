@@ -17,6 +17,11 @@ export component FileList inherits Rectangle {
     callback select(int, bool, bool); // row, ctrl, shift
     callback context(length, length);
     callback sort(int);
+    /// A header dragged to `x`, in header coordinates.
+    callback drop-column(int, length);
+    property <int> drag-col: -1;
+    property <length> drag-x;
+    property <bool> was-drag;
     callback resize-column(int, length);
     callback resize-done();
     background: Theme.bg;
@@ -35,7 +40,20 @@ export component FileList inherits Rectangle {
                     color: col.sorted ? Theme.accent : Theme.fg-dim;
                     font-family: Theme.ui-font; font-size: Theme.font-size; vertical-alignment: center; overflow: elide;
                 }
-                TipArea { tip: "Sort by " + col.title + "; again to reverse"; width: parent.width - 6px; x: 0; clicked => { sort(i); } }
+                TipArea {
+                    tip: "Sort by " + col.title + "; again to reverse. Drag to move the column";
+                    width: parent.width - 6px; x: 0;
+                    clicked => { if (!root.was-drag) { sort(i); } }
+                    moved => {
+                        if (self.pressed && abs(self.mouse-x - self.pressed-x) > 8px) {
+                            root.was-drag = true; root.drag-col = i; root.drag-x = parent.x + self.mouse-x;
+                        }
+                    }
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) { root.was-drag = false; }
+                        if (e.kind == PointerEventKind.up && root.drag-col == i) { drop-column(i, root.drag-x); root.drag-col = -1; }
+                    }
+                }
                 Rectangle {
                     x: parent.width - 6px; width: 6px; background: grip.has-hover ? Theme.border : transparent;
                     grip := TipArea { tip: "Drag to resize";
@@ -47,6 +65,9 @@ export component FileList inherits Rectangle {
             }
         }
     }
+
+    // Where a dragged header will land.
+    if drag-col >= 0: Rectangle { x: drag-x - 1px; y: 0; width: 2px; height: Theme.row-height; background: Theme.accent; }
 
     // Body
     body := TouchArea {

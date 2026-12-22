@@ -585,3 +585,28 @@ pub fn crumbs(p: &std::path::Path) -> Vec<(String, PathBuf)> {
         .rev()
         .collect()
 }
+
+/// Visible column `from` dropped at `x` (header coordinates, after the 8 px
+/// padding): it goes before the first column whose middle is right of `x`.
+pub fn drop_column(v: &ViewConfig, from: usize, x: f32) -> ViewConfig {
+    let mut out = v.clone();
+    let vis: Vec<usize> = (0..out.columns.len()).filter(|&k| out.columns[k].visible).collect();
+    let Some(&src) = vis.get(from) else { return out };
+    let mut edge = 8.0;
+    let mut to = vis.len();
+    for (n, &k) in vis.iter().enumerate() {
+        let w = out.columns[k].width as f32;
+        if x < edge + w / 2.0 {
+            to = n;
+            break;
+        }
+        edge += w;
+    }
+    let col = out.columns.remove(src);
+    // Where visible slot `to` now sits among all columns.
+    let vis: Vec<usize> = (0..out.columns.len()).filter(|&k| out.columns[k].visible).collect();
+    let to = if to > from { to - 1 } else { to };
+    let at = vis.get(to).copied().unwrap_or(out.columns.len());
+    out.columns.insert(at, col);
+    out
+}

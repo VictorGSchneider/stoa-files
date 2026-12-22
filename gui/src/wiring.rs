@@ -275,6 +275,12 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
             }
         });
     });
+    ui.on_drop_column(|i, x| {
+        with(|a| {
+            let v = crate::state::drop_column(&a.tab().view, i as usize, x);
+            a.set_view(v)
+        });
+    });
     ui.on_op_cancel(|| {
         with(|a| a.op_cancel());
     });

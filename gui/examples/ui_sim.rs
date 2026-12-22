@@ -952,6 +952,21 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             Box::new(|ui, _| expect(ui.get_first() == 0, format!("first {}", ui.get_first()))),
         ),
         (
+            "dragging the Name header past Modified moves the column",
+            Box::new(|ui, _| {
+                moved(ui, at(300.0, 120.0));
+                press(ui, at(300.0, 120.0));
+                for x in (320..=700).step_by(40) {
+                    moved(ui, at(x as f32, 120.0));
+                }
+                release(ui, at(700.0, 120.0));
+            }),
+            Box::new(|ui, _| {
+                let c: Vec<String> = (0..ui.get_columns().row_count()).map(|i| ui.get_columns().row_data(i).unwrap().title.to_string()).collect();
+                expect(c.first().is_some_and(|t| t != "Name") && c.contains(&"Name".to_string()), format!("{c:?}"))
+            }),
+        ),
+        (
             "a path bar button goes to that folder",
             Box::new(|ui, _| click(ui, 222.0, 89.0)),
             Box::new(|ui, _| expect(path(ui) == "/tmp", path(ui))),
