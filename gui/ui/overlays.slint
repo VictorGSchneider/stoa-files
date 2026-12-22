@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { TipArea } from "tip.slint";
 
 export struct ColumnChoice { title: string, visible: bool }
 
@@ -14,7 +15,7 @@ export component ColumnPicker inherits Rectangle {
         padding: 8px; spacing: 2px;
         HorizontalLayout { height: 24px;
             Text { text: "Columns"; color: Theme.accent; vertical-alignment: center; }
-            Text { text: "×"; horizontal-alignment: right; color: Theme.fg-dim; TouchArea { clicked => { close(); } } }
+            Text { text: "×"; horizontal-alignment: right; color: Theme.fg-dim; TipArea { tip: "Close (Esc)"; clicked => { close(); } } }
         }
         for c[i] in choices: HorizontalLayout {
             height: 26px; spacing: 6px;
@@ -22,8 +23,8 @@ export component ColumnPicker inherits Rectangle {
                    TouchArea { clicked => { toggle(i); } } }
             Text { text: c.title; color: c.visible ? Theme.fg : Theme.fg-dark; vertical-alignment: center;
                    TouchArea { clicked => { toggle(i); } } }
-            Text { width: 20px; text: "↑"; color: Theme.fg-dim; vertical-alignment: center; TouchArea { clicked => { move(i, -1); } } }
-            Text { width: 20px; text: "↓"; color: Theme.fg-dim; vertical-alignment: center; TouchArea { clicked => { move(i, 1); } } }
+            Text { width: 20px; text: "↑"; color: Theme.fg-dim; vertical-alignment: center; TipArea { tip: "Move left"; clicked => { move(i, -1); } } }
+            Text { width: 20px; text: "↓"; color: Theme.fg-dim; vertical-alignment: center; TipArea { tip: "Move right"; clicked => { move(i, 1); } } }
         }
     }
 }

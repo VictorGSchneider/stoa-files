@@ -1,0 +1,36 @@
+// Tooltips: whatever is under the mouse fills `Tip`; the window draws one
+// balloon on top of everything.
+import { Theme } from "theme.slint";
+
+export global Tip {
+    in-out property <string> text;
+    /// The hovered element, in window coordinates.
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <length> w;
+    in-out property <length> h;
+    public function hover(on: bool, text: string, at: Point, w: length, h: length) {
+        if (on) { self.text = text; self.x = at.x; self.y = at.y; self.w = w; self.h = h; }
+        else if (self.text == text) { self.text = ""; }
+    }
+}
+
+/// Right under the element, centred on it; above it when there is no room below.
+export component TipBalloon inherits Rectangle {
+    in property <length> max-x;
+    in property <length> max-y;
+    visible: Tip.text != "";
+    width: t.preferred-width + 14px; height: 22px;
+    x: clamp(Tip.x + Tip.w / 2 - self.width / 2, 4px, max-x - self.width - 4px);
+    y: Tip.y + Tip.h + 4px + self.height > max-y ? Tip.y - self.height - 4px : Tip.y + Tip.h + 4px;
+    background: Theme.bg-light; border-radius: 4px; border-width: 1px; border-color: Theme.accent;
+    t := Text { x: 7px; text: Tip.text; color: Theme.fg; font-size: 12px; vertical-alignment: center; }
+}
+
+/// A TouchArea with a tooltip: use it for anything clickable.
+///     TipArea { tip: "What a click does"; clicked => { … } }
+export component TipArea inherits TouchArea {
+    in property <string> tip;
+    changed has-hover => { if (tip != "") { Tip.hover(self.has-hover, tip, self.absolute-position, self.width, self.height); } }
+    changed pressed => { if (self.pressed && tip != "") { Tip.hover(false, tip, self.absolute-position, 0, 0); } }
+}

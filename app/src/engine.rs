@@ -41,6 +41,8 @@ pub enum Command {
     OpenTerminal {
         dir: PathBuf,
     },
+    /// Settings changed: new folders and the terminal follow them.
+    SetConfig(Config),
 }
 
 #[derive(Debug)]
@@ -155,7 +157,7 @@ fn writer(db: PathBuf, rx: Receiver<Write>, out: Sender<Event>) {
 }
 
 /// Nothing here touches the disk: a hung mount must not stall other tabs.
-fn run(store: ViewStore, cfg: Config, rx: Receiver<Command>, out: Sender<Event>) {
+fn run(store: ViewStore, mut cfg: Config, rx: Receiver<Command>, out: Sender<Event>) {
     let db = store.path().to_path_buf();
     drop(store);
     let (wtx, wrx) = channel::<Write>();
@@ -196,6 +198,7 @@ fn run(store: ViewStore, cfg: Config, rx: Receiver<Command>, out: Sender<Event>)
                     let _ = out.send(Event::Notice(m));
                 }
             }
+            Command::SetConfig(c) => cfg = c,
             Command::OpenTerminal { dir } => {
                 if let Err(m) = crate::launch::open_terminal(&cfg, &dir) {
                     let _ = out.send(Event::Notice(m));

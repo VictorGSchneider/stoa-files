@@ -35,6 +35,12 @@ fn moved(ui: &AppWindow, p: LogicalPosition) {
     ui.window()
         .dispatch_event(WindowEvent::PointerMoved { position: p });
 }
+/// The view button's menu: 0 icons, 1 list, 2 compact, 3 columns.
+fn view(ui: &AppWindow, k: usize) {
+    click(ui, 157.0, 89.0);
+    click(ui, 200.0, VIEW0 + 28.0 * k as f32);
+}
+const VIEW0: f32 = 124.0;
 fn click(ui: &AppWindow, x: f32, y: f32) {
     moved(ui, at(x, y));
     press(ui, at(x, y));
@@ -101,7 +107,7 @@ fn expect(ok: bool, what: String) -> Result<(), String> {
 }
 
 // Layout of the 980x640 window (see app-window.slint).
-const ROW0: f32 = 104.0; // first list row, centre
+const ROW0: f32 = 144.0; // first list row, centre
 const ROW_H: f32 = 24.0;
 const LIST_X: f32 = 320.0;
 const MX: f32 = 300.0; // first Miller column
@@ -120,22 +126,22 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         ),
         (
             "back button",
-            Box::new(|ui, _| click(ui, 21.0, 49.0)),
+            Box::new(|ui, _| click(ui, 21.0, 89.0)),
             Box::new(|ui, c| expect(path(ui) == c.home.to_string_lossy(), path(ui))),
         ),
         (
             "forward button",
-            Box::new(|ui, _| click(ui, 55.0, 49.0)),
+            Box::new(|ui, _| click(ui, 55.0, 89.0)),
             Box::new(|ui, c| expect(path(ui) == c.home.join("Alpha").to_string_lossy(), path(ui))),
         ),
         (
             "up button",
-            Box::new(|ui, _| click(ui, 89.0, 49.0)),
+            Box::new(|ui, _| click(ui, 89.0, 89.0)),
             Box::new(|ui, c| expect(path(ui) == c.home.to_string_lossy(), path(ui))),
         ),
         (
             "header click sorts by size",
-            Box::new(|ui, _| click(ui, 560.0, 80.0)),
+            Box::new(|ui, _| click(ui, 560.0, 120.0)),
             Box::new(|ui, _| {
                 let c = ui.get_columns();
                 expect(
@@ -146,7 +152,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         ),
         (
             "header click on Name sorts back",
-            Box::new(|ui, _| click(ui, 260.0, 80.0)),
+            Box::new(|ui, _| click(ui, 260.0, 120.0)),
             Box::new(|ui, _| {
                 let c = ui.get_columns();
                 expect(
@@ -158,7 +164,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         (
             "drag widens the Name column",
             Box::new(|ui, _| {
-                let (x0, y) = (190.0 + 8.0 + 320.0 - 3.0, 80.0);
+                let (x0, y) = (190.0 + 8.0 + 320.0 - 3.0, 120.0);
                 moved(ui, at(x0, y));
                 press(ui, at(x0, y));
                 for d in 1..=8 {
@@ -214,7 +220,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         (
             "path bar: click, type ~/Beta, Enter",
             Box::new(|ui, _| {
-                click(ui, 470.0, 49.0);
+                click(ui, 470.0, 89.0);
                 for _ in 0..80 {
                     key(ui, Key::Backspace);
                 }
@@ -237,7 +243,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                 let i = (0..ui.get_places().row_count())
                     .find(|&i| ui.get_places().row_data(i).unwrap().name == "Home")
                     .unwrap();
-                click(ui, 90.0, 87.0 + 27.0 * i as f32);
+                click(ui, 90.0, 127.0 + 27.0 * i as f32);
             }),
             Box::new(|ui, c| expect(path(ui) == c.home.to_string_lossy(), path(ui))),
         ),
@@ -261,7 +267,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         ),
         (
             "click the first tab",
-            Box::new(|ui, _| click(ui, 80.0, 17.0)),
+            Box::new(|ui, _| click(ui, 80.0, 57.0)),
             Box::new(|ui, _| {
                 expect(
                     ui.get_current_tab() == 0,
@@ -271,7 +277,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         ),
         (
             "click × closes the second tab",
-            Box::new(|ui, _| click(ui, 6.0 + 182.0 + 165.0, 17.0)),
+            Box::new(|ui, _| click(ui, 6.0 + 182.0 + 165.0, 57.0)),
             Box::new(|ui, _| {
                 expect(
                     ui.get_tabs().row_count() == 1,
@@ -281,17 +287,17 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         ),
         (
             "icons button",
-            Box::new(|ui, _| click(ui, 857.0, 49.0)),
+            Box::new(|ui, _| view(ui, 0)),
             Box::new(|ui, _| expect(ui.get_mode() == 1, format!("mode {}", ui.get_mode()))),
         ),
         (
             "double-click a tile opens it",
-            Box::new(|ui, _| dclick(ui, 190.0 + 4.0 + 50.0, 68.0 + 44.0)),
+            Box::new(|ui, _| dclick(ui, 190.0 + 4.0 + 50.0, 108.0 + 44.0)),
             Box::new(|ui, c| expect(path(ui) == c.home.join("Alpha").to_string_lossy(), path(ui))),
         ),
         (
             "up from the tile view",
-            Box::new(|ui, _| click(ui, 89.0, 49.0)),
+            Box::new(|ui, _| click(ui, 89.0, 89.0)),
             Box::new(|ui, c| {
                 expect(
                     path(ui) == c.home.to_string_lossy() && ui.get_mode() == 1,
@@ -301,17 +307,17 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         ),
         (
             "compact button",
-            Box::new(|ui, _| click(ui, 891.0, 49.0)),
+            Box::new(|ui, _| view(ui, 2)),
             Box::new(|ui, _| expect(ui.get_mode() == 2, format!("mode {}", ui.get_mode()))),
         ),
         (
             "list button",
-            Box::new(|ui, _| click(ui, 823.0, 49.0)),
+            Box::new(|ui, _| view(ui, 1)),
             Box::new(|ui, _| expect(ui.get_mode() == 0, format!("mode {}", ui.get_mode()))),
         ),
         (
             "columns button",
-            Box::new(|ui, _| click(ui, 925.0, 49.0)),
+            Box::new(|ui, _| view(ui, 3)),
             Box::new(|ui, _| {
                 expect(
                     ui.get_mode() == 3 && ui.get_mcols().row_count() == 1,
@@ -391,22 +397,25 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         ),
         (
             "back to the list",
-            Box::new(|ui, _| click(ui, 823.0, 49.0)),
+            Box::new(|ui, _| view(ui, 1)),
             Box::new(|ui, _| expect(ui.get_mode() == 0, format!("mode {}", ui.get_mode()))),
         ),
         (
             "column picker opens",
-            Box::new(|ui, _| click(ui, 959.0, 49.0)),
-            Box::new(|ui, _| expect(ui.get_picker_open(), "picker closed".into())),
+            Box::new(|ui, _| click(ui, 925.0, 89.0)),
+            Box::new(|ui, _| {
+                shot(ui, "picker");
+                expect(ui.get_picker_open(), "picker closed".into())
+            }),
         ),
         (
             "picker checkbox shows Created",
             Box::new(|ui, _| {
-                // Picker at x = 980-260-12, y = 74; rows from y = 74+8+24+2, 28 apart; Created is row 4.
+                // Picker at x = 980-260-12, y = 114; rows from y = 74+8+24+2, 28 apart; Created is row 4.
                 click(
                     ui,
                     980.0 - 260.0 - 12.0 + 8.0 + 11.0,
-                    74.0 + 8.0 + 24.0 + 2.0 + 13.0 + 28.0 * 4.0,
+                    114.0 + 8.0 + 24.0 + 2.0 + 13.0 + 28.0 * 4.0,
                 );
             }),
             Box::new(|ui, _| {
@@ -422,7 +431,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                 click(
                     ui,
                     980.0 - 12.0 - 8.0 - 10.0,
-                    74.0 + 8.0 + 24.0 + 2.0 + 13.0,
+                    114.0 + 8.0 + 24.0 + 2.0 + 13.0,
                 );
             }),
             Box::new(|ui, _| {
@@ -438,7 +447,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                 click(
                     ui,
                     980.0 - 12.0 - 8.0 - 10.0 - 26.0,
-                    74.0 + 8.0 + 24.0 + 2.0 + 13.0 + 28.0,
+                    114.0 + 8.0 + 24.0 + 2.0 + 13.0 + 28.0,
                 );
             }),
             Box::new(|ui, _| {
@@ -556,7 +565,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             "Measure on a folder draws the space map",
             Box::new(|ui, _| {
                 click(ui, LIST_X - 60.0, row_y(0));
-                click(ui, 819.0, 275.0);
+                click(ui, 819.0, 315.0);
             }),
             Box::new(|ui, _| {
                 let d = ui.get_panel();
@@ -575,7 +584,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             "menu: New folder",
             Box::new(|ui, _| {
                 right(ui, LIST_X, row_y(3));
-                click(ui, 400.0, 293.0);
+                click(ui, 400.0, 333.0);
             }),
             Box::new(|_, c| expect(c.home.join("New folder").is_dir(), "no folder".into())),
         ),
@@ -583,7 +592,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             "menu: Show dotfiles",
             Box::new(|ui, _| {
                 right(ui, LIST_X, row_y(3));
-                click(ui, 400.0, 581.0);
+                click(ui, 400.0, 621.0);
             }),
             Box::new(|ui, _| expect(ui.get_total() == 6, format!("total {}", ui.get_total()))),
         ),
@@ -591,7 +600,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             "menu: Sort by opens its submenu",
             Box::new(|ui, _| {
                 right(ui, LIST_X, row_y(3));
-                click(ui, 400.0, 549.0);
+                click(ui, 400.0, 589.0);
             }),
             Box::new(|ui, _| {
                 shot(ui, "menu");
@@ -748,7 +757,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                     .unwrap();
                 TRASHED.with(|t| *t.borrow_mut() = name.to_string());
                 right(ui, LIST_X, row_y(3));
-                click(ui, 400.0, 517.0);
+                click(ui, 400.0, 557.0);
             }),
             Box::new(|_, c| {
                 let name = TRASHED.with(|t| t.borrow().clone());
@@ -816,7 +825,7 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
         (
             "open the big folder by typing it",
             Box::new(|ui, c| {
-                click(ui, 470.0, 49.0);
+                click(ui, 470.0, 89.0);
                 for _ in 0..80 {
                     key(ui, Key::Backspace);
                 }
@@ -842,8 +851,8 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             "scrollbar drag reaches the end",
             Box::new(|ui, _| {
                 let x = 975.0;
-                moved(ui, at(x, 100.0));
-                press(ui, at(x, 100.0));
+                moved(ui, at(x, 140.0));
+                press(ui, at(x, 140.0));
                 for y in (120..=640).step_by(40) {
                     moved(ui, at(x, y as f32));
                 }
@@ -858,6 +867,26 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
                         ui.get_rows().row_count()
                     ),
                 )
+            }),
+        ),
+        (
+            "hovering a place shows its path right under it",
+            Box::new(|ui, _| moved(ui, at(60.0, 127.0))),
+            Box::new(|ui, c| {
+                let t = ui.global::<stoa_files::Tip>();
+                expect(
+                    t.get_text() == c.home.to_string_lossy() && t.get_y() > 100.0,
+                    format!("{:?} y {}", t.get_text(), t.get_y()),
+                )
+            }),
+        ),
+        (
+            "hovering the settings button says what it does",
+            Box::new(|ui, _| moved(ui, at(959.0, 89.0))),
+            Box::new(|ui, _| {
+                shot(ui, "tooltip");
+                let t = ui.global::<stoa_files::Tip>().get_text();
+                expect(t == "Settings", format!("{t:?}"))
             }),
         ),
         (

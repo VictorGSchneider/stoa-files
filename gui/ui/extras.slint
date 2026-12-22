@@ -1,5 +1,6 @@
 // The command line (:), the keys sheet (?) and quick look (space).
 import { Theme } from "theme.slint";
+import { TipArea } from "tip.slint";
 import { KV } from "panel.slint";
 
 export component CommandLine inherits Rectangle {
@@ -43,7 +44,7 @@ component Key2 inherits HorizontalLayout {
 export component KeysSheet inherits Rectangle {
     callback close();
     width: 780px; height: 300px; background: Theme.bg-light; border-width: 1px; border-color: Theme.border; border-radius: 6px;
-    TouchArea { clicked => { close(); } }
+    TipArea { tip: "Close (Esc)"; clicked => { close(); } }
     VerticalLayout {
         padding: 16px; spacing: 2px;
         Text { text: "Keys"; color: Theme.fg; font-family: Theme.mono-font; font-size: 15px; height: 28px; }
@@ -79,7 +80,7 @@ export component QuickLook inherits Rectangle {
     callback close();
     width: 760px; height: has-picture ? picture.height * 1px + 64px : min(lines.length, 22) * 18px + 64px;
     background: Theme.bg-light; border-width: 1px; border-color: Theme.border; border-radius: 6px; clip: true;
-    TouchArea { clicked => { close(); } }
+    TipArea { tip: "Close (Esc)"; clicked => { close(); } }
     Text { x: 14px; y: 10px; text: title; color: Theme.fg; font-family: Theme.mono-font; font-size: 14px; }
     Text { x: parent.width - self.width - 14px; y: 12px; text: sub + "  ·  space or esc closes"; color: Theme.fg-dim; font-family: Theme.mono-font; font-size: 11px; }
     Rectangle { y: 38px; height: 1px; background: Theme.border; }

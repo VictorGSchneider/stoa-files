@@ -5,20 +5,23 @@ import { MillerView, MCol, MRow } from "miller.slint";
 import { Panel, PanelData, KV, TileV, Seg, PlanRow, MoveRow } from "panel.slint";
 import { CommandLine, KeysSheet, QuickLook } from "extras.slint";
 import { Sidebar, PlaceItem } from "sidebar.slint";
+import { Settings } from "settings.slint";
+import { Tip, TipBalloon, TipArea } from "tip.slint";
 import { OpStrip, ConflictDialog, OpenWith } from "ops.slint";
 import { ColumnPicker, ColumnChoice, Palette } from "overlays.slint";
-export { Theme, ColumnHeader, Row, PlaceItem, ColumnChoice }
+export { Theme, ColumnHeader, Row, PlaceItem, ColumnChoice, Tip }
 
 export struct TabInfo { title: string }
 
 component Button inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
+    in property <string> tip;
     callback clicked;
     width: 30px; height: 26px; border-radius: 4px;
     background: t.has-hover && enabled ? Theme.bg-light : transparent;
     Text { text: label; color: enabled ? Theme.fg : Theme.fg-dark; font-size: 15px; }
-    t := TouchArea { clicked => { if (enabled) { root.clicked(); } } }
+    t := TipArea { tip: root.tip; clicked => { if (enabled) { root.clicked(); } } }
 }
 
 export component AppWindow inherits Window {
@@ -52,6 +55,8 @@ export component AppWindow inherits Window {
     callback conflict-answer(int, bool);
     in-out property <bool> ow-open; in property <string> ow-title; in property <[string]> ow-items; callback ow-run(int);
     in property <bool> can-paste;
+    in-out property <bool> settings-open; in property <bool> set-phosphor; in property <bool> set-hidden; in property <string> set-terminal;
+    callback setting(string, string);
     out property <length> m-col-width: miller.col-width;
     in property <int> total;
     in property <int> first;
@@ -78,11 +83,52 @@ export component AppWindow inherits Window {
     callback toggle-column(int); callback move-column(int, int);
     callback palette-query(string); callback palette-run(int);
     public function open-palette() { palette-open = true; pal.open(); }
-    public function close-overlays() { palette-open = false; picker-open = false; cmd-open = false; keys-open = false; ql-open = false; ow-open = false; keys.focus(); }
+    public function close-overlays() { palette-open = false; picker-open = false; cmd-open = false; keys-open = false; ql-open = false; ow-open = false; settings-open = false; keys.focus(); }
     changed capacity => { capacity-changed(capacity); }
 
     public function edit-path() { path-input.text = path; path-input.visible = true; path-input.focus(); path-input.select-all(); }
 
+    function bar(s: string) { keys.focus(); menu(s); }
+    MenuBar {
+        Menu { title: "File";
+            MenuItem { title: "New tab    Ctrl+T"; activated => { bar("tab"); } }
+            MenuItem { title: "New folder"; activated => { bar("mkdir"); } }
+            MenuItem { title: "Open terminal here    Ctrl+'"; activated => { bar("term"); } }
+            MenuItem { title: "Close tab    Ctrl+W"; activated => { bar("close-tab"); } }
+        }
+        Menu { title: "Edit";
+            MenuItem { title: "Undo    Ctrl+Z"; activated => { bar("undo"); } }
+            MenuItem { title: "Cut    Ctrl+X"; activated => { bar("cut"); } }
+            MenuItem { title: "Copy    Ctrl+C"; activated => { bar("copy-files"); } }
+            MenuItem { title: "Paste    Ctrl+V"; activated => { bar("paste"); } }
+            MenuItem { title: "Select all    Ctrl+A"; activated => { bar("select-all"); } }
+            MenuItem { title: "Rename    F2"; activated => { bar("rename"); } }
+            MenuItem { title: "Move to Trash    Delete"; activated => { bar("trash"); } }
+        }
+        Menu { title: "View";
+            MenuItem { title: "Icons"; activated => { set-mode(1); keys.focus(); } }
+            MenuItem { title: "List"; activated => { set-mode(0); keys.focus(); } }
+            MenuItem { title: "Compact"; activated => { set-mode(2); keys.focus(); } }
+            MenuItem { title: "Columns"; activated => { set-mode(3); keys.focus(); } }
+            MenuItem { title: "Show/Hide dotfiles    Ctrl+H"; activated => { bar("hidden"); } }
+            MenuItem { title: "Choose columns…"; activated => { picker-open = true; } }
+            MenuItem { title: "Side panel    i"; activated => { panel-toggle(); keys.focus(); } }
+        }
+        Menu { title: "Go";
+            MenuItem { title: "Back    Alt+Left"; activated => { back(); keys.focus(); } }
+            MenuItem { title: "Forward    Alt+Right"; activated => { forward(); keys.focus(); } }
+            MenuItem { title: "Up    Alt+Up"; activated => { up(); keys.focus(); } }
+            MenuItem { title: "Home"; activated => { bar("home"); } }
+            MenuItem { title: "Location…    Ctrl+L"; activated => { edit-path(); } }
+        }
+        Menu { title: "Bookmarks";
+            for p[i] in places: MenuItem { title: p.name; activated => { go-place(i); keys.focus(); } }
+        }
+        Menu { title: "Help";
+            MenuItem { title: "Keys    ?"; activated => { keys-open = true; } }
+            MenuItem { title: "Command palette    Ctrl+K"; activated => { open-palette(); } }
+        }
+    }
     keys := FocusScope {
         key-pressed(e) => {
             key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift);
@@ -97,24 +143,42 @@ export component AppWindow inherits Window {
                     background: i == current-tab ? Theme.bg-light : Theme.bg-dark;
                     Text { x: 10px; width: parent.width - 34px; text: tab.title; overflow: elide;
                            color: i == current-tab ? Theme.accent : Theme.fg-dim; vertical-alignment: center; }
-                    TouchArea { clicked => { switch-tab(i); } }
+                    TipArea { tip: tab.title; clicked => { switch-tab(i); } }
                     Text { x: parent.width - 20px; text: "×"; color: Theme.fg-dim;
-                           TouchArea { clicked => { close-tab(i); } } }
+                           TipArea { tip: "Close tab (Ctrl+W)"; clicked => { close-tab(i); } } }
                 }
-                Button { label: "+"; clicked => { new-tab(); } }
+                Button { label: "+"; tip: "New tab (Ctrl+T)"; clicked => { new-tab(); } }
                 Rectangle {}
             }
             // Toolbar
             HorizontalLayout {
                 height: 38px; padding: 6px; spacing: 4px;
-                Button { label: "←"; enabled: can-back; clicked => { back(); } }
-                Button { label: "→"; enabled: can-forward; clicked => { forward(); } }
-                Button { label: "↑"; clicked => { up(); } }
+                Button { label: "←"; tip: "Back (Alt+←)"; enabled: can-back; clicked => { back(); } }
+                Button { label: "→"; tip: "Forward (Alt+→)"; enabled: can-forward; clicked => { forward(); } }
+                Button { label: "↑"; tip: "Up to the parent folder (Alt+↑)"; clicked => { up(); } }
+                Button { label: "⌂"; tip: "Home folder"; clicked => { bar("home"); } }
+                Button {
+                    label: ["☰", "▦", "≡", "⫼"][mode] + " ▾"; tip: "View: icons, list, compact or columns";
+                    clicked => { view-popup.show(); }
+                    view-popup := PopupWindow {
+                        y: parent.height + 2px; width: 170px; height: 4 * 28px + 8px;
+                        Rectangle { background: Theme.bg-light; border-radius: 6px; border-width: 1px; border-color: Theme.border; }
+                        VerticalLayout { padding: 4px;
+                            for v[i] in [{g: "▦", t: "Icons", m: 1}, {g: "☰", t: "List", m: 0}, {g: "≡", t: "Compact", m: 2}, {g: "⫼", t: "Columns", m: 3}]: Rectangle {
+                                height: 28px; border-radius: 4px;
+                                background: vt.has-hover ? Theme.accent : (mode == v.m ? Theme.bg-dark : transparent);
+                                Text { x: 10px; text: v.g + "   " + v.t; vertical-alignment: center;
+                                       color: vt.has-hover ? Theme.on-accent : (mode == v.m ? Theme.accent : Theme.fg); }
+                                vt := TouchArea { clicked => { set-mode(v.m); keys.focus(); } }
+                            }
+                        }
+                    }
+                }
                 Rectangle {
                     background: Theme.bg-dark; border-radius: 4px; border-width: 1px; border-color: Theme.border;
                     Text { x: 8px; width: parent.width - 16px; text: path; visible: !path-input.visible;
                            font-family: Theme.mono-font; color: Theme.fg; vertical-alignment: center; overflow: elide; }
-                    TouchArea { clicked => { edit-path(); } }
+                    TipArea { tip: "Type a path (Ctrl+L)"; clicked => { edit-path(); } }
                     path-input := TextInput {
                         x: 8px; width: parent.width - 16px; visible: false;
                         font-family: Theme.mono-font; color: Theme.fg; vertical-alignment: center;
@@ -122,11 +186,8 @@ export component AppWindow inherits Window {
                         key-pressed(e) => { if (e.text == Key.Escape) { self.visible = false; keys.focus(); return accept; } reject }
                     }
                 }
-                Button { label: "☰"; enabled: mode != 0; clicked => { set-mode(0); } }
-                Button { label: "▦"; enabled: mode != 1; clicked => { set-mode(1); } }
-                Button { label: "≡"; enabled: mode != 2; clicked => { set-mode(2); } }
-                Button { label: "⫼"; enabled: mode != 3; clicked => { set-mode(3); } }
-                Button { label: "⚙"; clicked => { picker-open = !picker-open; } }
+                Button { label: "▤"; tip: "Choose and order the columns"; clicked => { picker-open = !picker-open; } }
+                Button { label: "⚙"; tip: "Settings"; clicked => { settings-open = !settings-open; } }
             }
             HorizontalLayout {
               vertical-stretch: 1;
@@ -184,7 +245,7 @@ export component AppWindow inherits Window {
                 Text {
                     x: parent.width - self.width - 10px; text: panel-open ? "panel ›" : "‹ panel  (i)";
                     color: pt.has-hover ? Theme.accent : Theme.fg-dim; font-size: 12px; vertical-alignment: center;
-                    pt := TouchArea { clicked => { panel-toggle(); keys.focus(); } }
+                    pt := TipArea { tip: "Show or hide the side panel (i)"; clicked => { panel-toggle(); keys.focus(); } }
                 }
             }
         }
@@ -211,6 +272,11 @@ export component AppWindow inherits Window {
         title: conflict-title; lines: conflict-lines; dir: conflict-dir;
         answer(c, all) => { conflict-open = false; conflict-answer(c, all); keys.focus(); }
     }
+    if settings-open: Settings {
+        x: parent.width - self.width - 12px; y: 100px;
+        phosphor: set-phosphor; hidden: set-hidden; terminal: set-terminal;
+        set(k, v) => { setting(k, v); } close => { close-overlays(); }
+    }
     if ow-open: OpenWith {
         x: (parent.width - self.width) / 2; y: 90px; title: ow-title; items: ow-items;
         run(i) => { ow-open = false; ow-run(i); keys.focus(); } close => { close-overlays(); }
@@ -218,4 +284,5 @@ export component AppWindow inherits Window {
     if ql-open: QuickLook {
         x: (parent.width - self.width) / 2; y: 90px; title: ql-title; sub: ql-sub; lines: ql-lines; picture: ql-picture; has-picture: ql-has-picture; close => { close-overlays(); }
     }
+    TipBalloon { max-x: root.width; max-y: root.height; }
 }

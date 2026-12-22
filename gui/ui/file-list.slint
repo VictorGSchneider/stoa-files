@@ -1,6 +1,7 @@
 // The list holds only the rows on screen; Rust owns the order and the scroll
 // position (`first`), so nothing is ever placed past ~32000 px.
 import { Theme } from "theme.slint";
+import { TipArea } from "tip.slint";
 
 export struct ColumnHeader { title: string, width: length, sorted: bool, desc: bool }
 export struct Row { cells: [string], is-dir: bool, selected: bool }
@@ -34,10 +35,10 @@ export component FileList inherits Rectangle {
                     color: col.sorted ? Theme.accent : Theme.fg-dim;
                     font-family: Theme.ui-font; font-size: Theme.font-size; vertical-alignment: center; overflow: elide;
                 }
-                TouchArea { width: parent.width - 6px; x: 0; clicked => { sort(i); } }
+                TipArea { tip: "Sort by " + col.title + "; again to reverse"; width: parent.width - 6px; x: 0; clicked => { sort(i); } }
                 Rectangle {
                     x: parent.width - 6px; width: 6px; background: grip.has-hover ? Theme.border : transparent;
-                    grip := TouchArea {
+                    grip := TipArea { tip: "Drag to resize";
                         mouse-cursor: col-resize;
                         moved => { resize-column(i, max(40px, col.width + self.mouse-x - self.pressed-x)); }
                         pointer-event(e) => { if (e.kind == PointerEventKind.up) { resize-done(); } }

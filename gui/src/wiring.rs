@@ -119,7 +119,7 @@ pub fn title(id: ColumnId) -> &'static str {
 /// Starts the engine and wires `ui`; `start` is the first tab's folder.
 pub fn setup(ui: &AppWindow, start: PathBuf) {
     let cfg = Config::load();
-    ui.global::<crate::Theme>().set_phosphor(cfg.phosphor);
+    ops::show_settings(ui, &cfg);
     let store = ViewStore::open(&state_dir().join("views.db")).expect("view store");
     let (engine, events) = Engine::start(store, cfg);
     let (queue, op_events) = files_ops::Queue::start();
@@ -262,6 +262,9 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
     });
     ui.on_conflict_answer(|c, all| {
         with(|a| a.conflict_answer(c, all));
+    });
+    ui.on_setting(|k, v| {
+        with(|a| a.setting(&k, &v));
     });
     ui.on_op_cancel(|| {
         with(|a| a.op_cancel());
@@ -871,6 +874,15 @@ impl App {
             "copy-files" => self.copy_files(false),
             "paste" => self.paste(),
             "open-with" => self.open_with(),
+            "close-tab" => self.close_tab(self.current),
+            "undo" => {
+                if let Err(e) = self.undo_last() {
+                    self.status = e;
+                }
+            }
+            "select-all" => self.key("a", true, false, false),
+            "rename" => self.key(&SharedString::from(Key::F2), false, false, false),
+            "home" => self.go(PathBuf::from(std::env::var_os("HOME").unwrap_or_default())),
             "hidden" => {
                 let mut v = self.tab().view.clone();
                 v.show_hidden = !v.show_hidden;

@@ -3,6 +3,7 @@ use super::{App, with};
 use crate::command::Undo;
 use files_core::view::ViewMode;
 use files_ops::{Choice, Job, OpEvent};
+use slint::ComponentHandle;
 use std::path::PathBuf;
 
 impl App {
@@ -266,6 +267,36 @@ impl App {
             Ok(()) => format!("Opened with {}", app.name),
             Err(e) => format!("Could not start {}: {e}", app.name),
         };
+        self.refresh();
+    }
+}
+
+/// Puts the settings on screen.
+pub(super) fn show_settings(ui: &crate::AppWindow, cfg: &files_core::config::Config) {
+    ui.global::<crate::Theme>().set_phosphor(cfg.phosphor);
+    ui.set_set_phosphor(cfg.phosphor);
+    ui.set_set_hidden(cfg.default_view.show_hidden);
+    ui.set_set_terminal(cfg.terminal.clone().unwrap_or_default().into());
+}
+
+impl App {
+    /// One setting changed: saved to config.toml at once, and applied.
+    pub(super) fn setting(&mut self, key: &str, value: &str) {
+        let mut cfg = files_core::config::Config::load();
+        match key {
+            "phosphor" => cfg.phosphor = value == "true",
+            "hidden" => cfg.default_view.show_hidden = value == "true",
+            "terminal" => cfg.terminal = Some(value.trim().to_string()).filter(|t| !t.is_empty()),
+            _ => return,
+        }
+        self.status = match cfg.save() {
+            Ok(()) => "Settings saved".into(),
+            Err(e) => format!("Could not save the settings: {e}"),
+        };
+        if let Some(ui) = self.ui.upgrade() {
+            show_settings(&ui, &cfg);
+        }
+        self.engine.send(files_app::engine::Command::SetConfig(cfg));
         self.refresh();
     }
 }

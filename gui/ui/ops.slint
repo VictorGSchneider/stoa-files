@@ -1,5 +1,6 @@
 // File operations: the progress strip, the conflict dialog, Open with.
 import { Theme } from "theme.slint";
+import { TipArea } from "tip.slint";
 
 export component OpStrip inherits Rectangle {
     in property <string> text;
@@ -10,17 +11,18 @@ export component OpStrip inherits Rectangle {
     Text { x: 10px; width: parent.width - 50px; text: text; color: Theme.fg; font-size: 12px; vertical-alignment: center; overflow: elide; }
     Text {
         x: parent.width - 30px; width: 20px; text: "✕"; color: x-t.has-hover ? Theme.accent : Theme.fg-dim; vertical-alignment: center;
-        x-t := TouchArea { clicked => { cancel(); } }
+        x-t := TipArea { tip: "Cancel this operation"; clicked => { cancel(); } }
     }
 }
 
 component Btn inherits Rectangle {
     in property <string> label;
+    in property <string> tip;
     callback clicked;
     height: 28px; min-width: 90px; border-radius: 4px;
     background: t.has-hover ? Theme.accent : Theme.bg-dark;
     Text { text: label; color: t.has-hover ? Theme.on-accent : Theme.fg; horizontal-alignment: center; vertical-alignment: center; }
-    t := TouchArea { clicked => { root.clicked(); } }
+    t := TipArea { tip: root.tip; clicked => { root.clicked(); } }
 }
 
 export component ConflictDialog inherits Rectangle {
@@ -41,10 +43,10 @@ export component ConflictDialog inherits Rectangle {
             Text { text: "Do this for all"; color: Theme.fg; vertical-alignment: center; TouchArea { clicked => { all = !all; } } }
         }
         HorizontalLayout { spacing: 8px;
-            Btn { label: "Skip"; clicked => { answer(0, all); } }
-            Btn { label: "Keep both"; clicked => { answer(1, all); } }
-            Btn { label: dir ? "Merge" : "Replace"; clicked => { answer(2, all); } }
-            Btn { label: "Cancel"; clicked => { answer(3, false); } }
+            Btn { label: "Skip"; tip: "Leave the one that is there"; clicked => { answer(0, all); } }
+            Btn { label: "Keep both"; tip: "Give the new one a numbered name"; clicked => { answer(1, all); } }
+            Btn { label: dir ? "Merge" : "Replace"; tip: dir ? "Put both folders' contents together" : "The old one goes to the Trash"; clicked => { answer(2, all); } }
+            Btn { label: "Cancel"; tip: "Stop the whole operation"; clicked => { answer(3, false); } }
         }
     }
 }
@@ -61,7 +63,7 @@ export component OpenWith inherits Rectangle {
         padding: 8px; spacing: 2px;
         HorizontalLayout { height: 26px;
             Text { text: title; color: Theme.accent; vertical-alignment: center; overflow: elide; }
-            Text { width: 20px; text: "×"; color: Theme.fg-dim; vertical-alignment: center; TouchArea { clicked => { close(); } } }
+            Text { width: 20px; text: "×"; color: Theme.fg-dim; vertical-alignment: center; TipArea { tip: "Close (Esc)"; clicked => { close(); } } }
         }
         if items.length == 0: Text { text: "No app is registered for this type"; color: Theme.fg-dim; }
         for it[i] in items: Rectangle {
