@@ -10,6 +10,7 @@ pub mod listing;
 pub mod mime;
 pub mod places;
 pub mod sizes;
+pub mod spots;
 pub mod trash;
 pub mod units;
 pub mod users;

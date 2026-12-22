@@ -1160,6 +1160,32 @@ fn steps() -> Vec<(&'static str, Act, Check)> {
             Box::new(|ui, c| expect(path(ui) == c.home.join("Alpha").to_string_lossy(), path(ui))),
         ),
         (
+            "(up to the home, pick its second row)",
+            Box::new(|ui, _| click(ui, 88.0, 89.0)),
+            Box::new(|ui, c| expect(path(ui) == c.home.to_string_lossy(), path(ui))),
+        ),
+        (
+            "(select it, then go back)",
+            Box::new(|ui, _| {
+                click(ui, 600.0, row_y(1));
+                click(ui, 20.0, 89.0);
+            }),
+            Box::new(|ui, c| expect(path(ui) == c.home.join("Alpha").to_string_lossy(), path(ui))),
+        ),
+        (
+            "coming back to a folder selects what was selected there",
+            Box::new(|ui, _| click(ui, 54.0, 89.0)),
+            Box::new(|ui, c| {
+                let sel: Vec<usize> = (0..ui.get_rows().row_count())
+                    .filter(|&i| ui.get_rows().row_data(i).unwrap().selected)
+                    .collect();
+                expect(
+                    path(ui) == c.home.to_string_lossy() && sel == [1],
+                    format!("{} {sel:?}", path(ui)),
+                )
+            }),
+        ),
+        (
             "a path bar button goes to that folder",
             Box::new(|ui, _| {
                 key(ui, Key::Escape);

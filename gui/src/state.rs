@@ -369,6 +369,18 @@ impl TabState {
         self.selected.and_then(|i| self.at_entry(i))
     }
 
+    /// Where this folder is being left: scroll, selection, expanded folders.
+    pub fn spot(&self) -> files_core::spots::Spot {
+        files_core::spots::Spot {
+            first: self.first,
+            selected: self
+                .selected_entry()
+                .map(|e| e.path.clone())
+                .or_else(|| self.selected_path.clone()),
+            open: self.open.iter().map(|b| b.tab.cur.clone()).collect(),
+        }
+    }
+
     /// Selects `path`, now or as soon as the folder lists it (after a rename).
     pub fn select_path(&mut self, path: PathBuf) {
         self.selected_path = Some(path);

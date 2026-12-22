@@ -65,6 +65,8 @@ struct App {
     flat_side: bool,
     /// Folders visited, for the palette and the path bar.
     hist: Option<files_core::history::History>,
+    /// Where each folder was left.
+    spots: Option<files_core::spots::Spots>,
 }
 
 mod drag;
@@ -172,6 +174,7 @@ pub fn setup(ui: &AppWindow, start: PathBuf) {
         side: Default::default(),
         flat_side: files_core::config::Config::load().flat_sidebar,
         hist: files_core::history::History::open(&state_dir().join("views.db")).ok(),
+        spots: files_core::spots::Spots::open(&state_dir().join("views.db")).ok(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     std::thread::spawn(move || {
@@ -514,6 +517,7 @@ impl App {
         if self.tabs.len() == 1 || i >= self.tabs.len() {
             return;
         }
+        self.save_spot(i);
         let (id, mut t) = self.tabs.remove(i);
         for c in t.reset_columns().into_iter().chain([id]) {
             self.engine.send(Command::CloseTab { tab: c });
@@ -552,6 +556,7 @@ impl App {
     }
 
     fn go(&mut self, path: PathBuf) {
+        self.save_spot(self.current);
         self.close_columns();
         let id = self.id();
         self.tab_mut().navigate(path.clone());
@@ -570,6 +575,7 @@ impl App {
     }
 
     fn history(&mut self, back: bool) {
+        self.save_spot(self.current);
         self.close_columns();
         let id = self.id();
         let t = self.tab_mut();
@@ -625,6 +631,39 @@ impl App {
         }
         self.keep_visible();
         self.refresh();
+    }
+
+    fn save_spot(&self, i: usize) {
+        if let (Some(s), Some((_, t))) = (&self.spots, self.tabs.get(i))
+            && t.error.is_none()
+        {
+            s.save(&t.cur, &t.spot());
+        }
+    }
+
+    /// A folder finished listing: put it back the way it was left.
+    fn restore_spot(&mut self, i: usize) {
+        let Some(spot) = self.spots.as_ref().and_then(|s| s.get(&self.tabs[i].1.cur)) else {
+            return;
+        };
+        let (cap, per) = (self.capacity, self.per_row);
+        let t = &mut self.tabs[i].1;
+        if t.selected.is_none()
+            && let Some(p) = spot.selected
+        {
+            t.select_path(p);
+        }
+        t.first = spot.first;
+        t.clamp_first(cap, per);
+        let cur = t.cur.clone();
+        for p in spot.open {
+            if p.starts_with(&cur) && p.is_dir() && !self.tabs[i].1.is_expanded(&p) {
+                let id = self.next_id;
+                self.next_id += 1;
+                self.tabs[i].1.expand(id, p.clone());
+                self.engine.send(Command::OpenDir { tab: id, path: p });
+            }
+        }
     }
 
     fn visit(&self, p: &std::path::Path) {
@@ -1469,6 +1508,13 @@ impl App {
             _ => return,
         };
         let (cur, cap, per) = (self.current, self.capacity, self.per_row);
+        let done_top = match &ev {
+            Event::DirDone { tab, generation } => self
+                .tabs
+                .iter()
+                .position(|(id, t)| id == tab && *generation == t.generation),
+            _ => None,
+        };
         let found = self.tabs.iter_mut().enumerate().find_map(|(i, (id, t))| {
             let target = if *id == tab {
                 Some(t)
@@ -1484,7 +1530,12 @@ impl App {
                 i == cur
             }
         {
+            if let Some(k) = done_top {
+                self.restore_spot(k);
+            }
             self.refresh();
+        } else if let Some(k) = done_top {
+            self.restore_spot(k);
         }
     }
 
